@@ -1,0 +1,122 @@
+{
+  "8834781626abb274030d69d6": {
+    "file": "street-curve.glb",
+    "scale": 4.5
+  },
+  "47970092c4ff92982a4d4ffd": {
+    "file": "street-straight.glb",
+    "scale": 4.5
+  },
+  "4717bbd1ac1be6e49bce2b0e": {
+    "file": "street-3way.glb",
+    "scale": 4.5
+  },
+  "04fa73f663916f60e26cce6f": {
+    "file": "street-4way.glb",
+    "scale": 4.5
+  },
+  "2c27cb976b2a089da4570a4b": {
+    "file": "street-deadend.glb",
+    "scale": 4.5
+  },
+  "da741e8ab34ca70c0c85ccda": {
+    "file": "ground-grass.glb",
+    "scale": 1
+  },
+  "43c6759c5127ee908a46c8db": {
+    "file": "house1.glb",
+    "scale": 1
+  },
+  "4cac9dc7a1bd6792e9162155": {
+    "file": "house4.glb",
+    "scale": 1
+  },
+  "a45aaad63d0756394bc2f0be": {
+    "file": "house2.glb",
+    "scale": 1
+  },
+  "38dd61f84a777c46c3a93113": {
+    "file": "house5.glb",
+    "scale": 1
+  },
+  "69a007d86c6f0f289104d473": {
+    "file": "house3.glb",
+    "scale": 1
+  },
+  "3132079827b5cbf0eb5f286f": {
+    "file": "windmill.glb",
+    "scale": 1
+  },
+  "6de9b8a29791ddbefd961929": {
+    "file": "barn.glb",
+    "scale": 1
+  },
+  "78359e5c79a1430a01d35719": {
+    "file": "silo.glb",
+    "scale": 1
+  },
+  "d224725e0a5a96b178f8ef5e": {
+    "file": "well.glb",
+    "scale": 1
+  },
+  "1e53c33df428d4d14a6045aa": {
+    "file": "water-tower.glb",
+    "scale": 1
+  },
+  "1f156c10f63340bda2b07919": {
+    "file": "open-barn.glb",
+    "scale": 1
+  },
+  "81f31da4626ba8ba34692b55": {
+    "file": "small-barn.glb",
+    "scale": 1
+  },
+  "b87d553e605a2753d34491ed": {
+    "file": "log-stack-large.glb",
+    "scale": 1
+  },
+  "4e76f46f017cdbe5e6349c99": {
+    "file": "rock-large-c.glb",
+    "scale": 1
+  },
+  "43c4010a5f39f5cd87fa3ae2": {
+    "file": "fence.glb",
+    "scale": 1
+  },
+  "5ded117a63b71e2505c97391": {
+    "file": "maus1.glb",
+    "scale": 0.25
+  },
+  "0b64efca06a68979cb6182b3": {
+    "file": "grave1.glb",
+    "scale": 0.25
+  },
+  "9e1b068fbbfd930ecbdd1e7e": {
+    "file": "grave3.glb",
+    "scale": 0.25
+  },
+  "851498fe7b6cb187c18fab88": {
+    "file": "grave5.glb",
+    "scale": 0.25
+  },
+  "1f7d1647830ec0108a81fe88": {
+    "file": "fence1.glb",
+    "scale": 0.25
+  },
+  "1913cabc933ae62109a66207": {
+    "file": "streetlight-single.glb",
+    "scale": 4.5
+  },
+  "379abf3e08911b5692ada91b": {
+    "file": "dead-birch-2.glb",
+    "scale": 1
+  },
+  "1d071c4a41d39fbaebb3f933": {
+    "file": "pine-1.glb",
+    "scale": 1
+  },
+  "65cbf2a2fb02d6c2b7da055a": {
+    "file": "pine-3.glb",
+    "scale": 1
+  }
+}

@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Krampus: The Naughty List</title>
+<link rel="stylesheet" href="css/style.css">
+<script type="importmap">
+{ "imports": { "three": "./lib/three.module.js", "three/addons/": "./lib/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="labels"></div>
+<div id="bloodflash"></div>
+<div id="vignette"></div>
+
+<!-- HUD -->
+<div id="hud" class="hidden">
+  <div id="hud-top">
+    <span id="hud-coal">0</span>
+    <span id="hud-objective"></span>
+    <span id="hud-timer"></span>
+  </div>
+  <div id="hud-hp"><div id="hud-hp-fill"></div></div>
+  <div id="hud-weapon"></div>
+  <div id="hud-arrow">&#9650;</div>
+  <div id="hud-prompt"></div>
+  <div id="hud-speed"></div>
+  <div id="hud-help"></div>
+</div>
+<div id="log"></div>
+<div id="cursor-tip"></div>
+
+<!-- Menus / screens -->
+<div id="screen"></div>
+<div id="fade"></div>
+
+<div id="loading">
+  <div class="load-title">KRAMPUS</div>
+  <div class="load-sub">THE NAUGHTY LIST</div>
+  <div id="load-bar"><div id="load-fill"></div></div>
+  <div id="load-text">Sharpening...</div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

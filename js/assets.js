@@ -1,0 +1,78 @@
+// Loads the downloaded (CC0) GLB assets and converts their materials to PSX-style Lambert materials.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { psxify } from './psx.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
+const loader = new GLTFLoader();
+const cache = new Map();
+const texLoader = new THREE.TextureLoader();
+
+const SNOWY = /grass|hedge|bush|soil|lawn|plants/i;
+
+export function crunchTexture(t) {
+  if (!t) return t;
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestMipmapNearestFilter;
+  t.anisotropy = 1;
+  t.needsUpdate = true;
+  return t;
+}
+
+export function convertMaterial(m, meshName = '') {
+  if (m.userData.converted) return m;
+  const snow = SNOWY.test(m.name) || SNOWY.test(meshName) || (m.map && SNOWY.test(m.map.name || ''));
+  const n = new THREE.MeshLambertMaterial({
+    name: m.name,
+    map: crunchTexture(m.map) || null,
+    color: m.color ? m.color.clone() : new THREE.Color(1, 1, 1),
+    transparent: m.transparent,
+    opacity: m.opacity,
+    alphaTest: m.alphaTest || (m.transparent && m.map ? 0.4 : 0),
+    side: m.side,
+    emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0, 0, 0),
+    emissiveMap: crunchTexture(m.emissiveMap) || null,
+    vertexColors: m.vertexColors,
+  });
+  if (n.alphaTest > 0) n.transparent = false;
+  n.userData.converted = true;
+  return psxify(n, { snow });
+}
+
+export function prepareScene(root) {
+  const done = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const conv = (m) => {
+      const key = m.uuid + (SNOWY.test(o.name) ? 's' : '');
+      if (!done.has(key)) done.set(key, convertMaterial(m, o.name));
+      return done.get(key);
+    };
+    o.material = Array.isArray(o.material) ? o.material.map(conv) : conv(o.material);
+    o.castShadow = o.receiveShadow = false;
+  });
+  return root;
+}
+
+export function loadGLB(url, onProgress) {
+  if (!cache.has(url)) {
+    cache.set(url, new Promise((res, rej) => loader.load(url, (g) => { prepareScene(g.scene); res(g); }, onProgress, rej)));
+  }
+  return cache.get(url);
+}
+
+export function loadTexture(url) {
+  if (!cache.has(url)) cache.set(url, texLoader.loadAsync(url).then(t => { t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; return crunchTexture(t); }));
+  return cache.get(url);
+}
+
+export function cloneScene(obj) { return SkeletonUtils.clone(obj); }
+
+export async function fetchJSON(url) { const r = await fetch(url); return r.json(); }
+
+export const rand = (a, b) => a + Math.random() * (b - a);
+export const randi = (a, b) => Math.floor(rand(a, b + 1));
+export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const lerp = (a, b, t) => a + (b - a) * t;
+export function angleLerp(a, b, t) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * t; }

@@ -1,0 +1,152 @@
+import { PSXRenderer } from './psx.js';
+import { readVillage } from './village.js';
+import { audio } from './audio.js';
+import { save } from './save.js';
+import { Hub } from './hub.js';
+import { Drive } from './drive.js';
+import { House } from './house.js';
+import { $, screen, fade, hud, esc, clearLog } from './ui.js';
+import { WEAPONS } from './data.js';
+import { fullName } from './list.js';
+
+class Game {
+  constructor() {
+    this.canvas = $('game');
+    this.psx = new PSXRenderer(this.canvas);
+    this.keys = new Set();
+    this.mouse = { x: 0, y: 0, nx: 0, ny: 0 };
+    this.mode = null;
+    addEventListener('keydown', (e) => { this.keys.add(e.code); this.mode?.onKey?.(e); });
+    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    this.canvas.addEventListener('mousemove', (e) => { this.setMouse(e); this.mode?.onMove?.(e); });
+    this.canvas.addEventListener('mousedown', (e) => { this.setMouse(e); this.mode?.onDown?.(e); });
+    this.canvas.addEventListener('dblclick', (e) => { this.setMouse(e); this.mode?.onDouble?.(e); });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('blur', () => this.keys.clear());
+  }
+  setMouse(e) { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.nx = e.clientX / innerWidth * 2 - 1; this.mouse.ny = -(e.clientY / innerHeight) * 2 + 1; }
+  async boot() {
+    save.load();
+    const fill = $('load-fill'), txt = $('load-text');
+    const prog = (f, t) => { fill.style.width = Math.round(f * 100) + '%'; if (t) txt.textContent = t; };
+    prog(0.02, 'Reading the list...');
+    const village = await readVillage();
+    this.world = { village, houses: village.houses };
+    prog(0.65, 'Waking Frostmill Hollow...');
+    this.hub = new Hub(this); this.drive = new Drive(this); this.house = new House(this);
+    await this.hub.build();
+    prog(1, '');
+    $('loading').classList.add('hidden');
+    this.titleScreen();
+    this.last = performance.now();
+    requestAnimationFrame((t) => this.loop(t));
+  }
+  titleScreen() {
+    this.mode = this.hub; this.hub.killer || this.hub.setKiller();
+    const el = screen(`<div class="title-screen">
+      <h1>KRAMPUS</h1><h2>THE NAUGHTY LIST</h2>
+      <p>He knows when you've been sleeping. He knows when you're awake.<br>Pick a name. Drive to their house. Cross them off.</p>
+      <p class="blink" style="color:#ccc">[ CLICK TO BEGIN ]</p>
+      <p style="font-size:12px;color:#555">Contains graphic violence and gore.</p></div>`);
+    el.firstElementChild.onclick = async () => {
+      el.firstElementChild.onclick = null;
+      el.querySelector('.blink').textContent = 'Sharpening the knives...';
+      audio.init(); await audio.ctx.resume();
+      await audio.loadAll();
+      audio.play('growl', { vol: 0.7 });
+      this.setMode(this.hub);
+    };
+  }
+  async setMode(m, ...args) {
+    if (this.mode && this.mode !== m) this.mode.exit?.();
+    this.mode = m;
+    await m.enter(...args);
+  }
+  // ---- job flow ---------------------------------------------------------------
+  async startJob(job) {
+    this.job = { def: job, kills: [], escaped: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null };
+    await fade(true);
+    screen('');
+    await this.setMode(this.drive, 'to');
+    await fade(false);
+  }
+  async enterHouse(entry) {
+    this.job.entry = entry;
+    await fade(true);
+    await this.setMode(this.house, this.job);
+    await fade(false);
+  }
+  async leaveHouse() {
+    await fade(true);
+    await this.setMode(this.drive, 'home');
+    await fade(false);
+  }
+  async finishJob(busted = false) {
+    const j = this.job, d = save.data, def = j.def;
+    await fade(true);
+    this.mode.exit?.();
+    this.mode = this.hub; await this.hub.enter();
+    clearLog();
+    const rows = [];
+    let total = 0;
+    if (j.killedTarget) { rows.push([`${fullName(def)} crossed off`, def.bounty]); total += def.bounty; }
+    const extraKills = j.kills.filter(k => !k.target && !k.cop);
+    if (extraKills.length) { const v = extraKills.length * Math.round(def.bounty * 0.3); rows.push([`Naughty household (${extraKills.length})`, v]); total += v; }
+    const cops = j.kills.filter(k => k.cop).length;
+    if (cops) { rows.push([`Pigs in blankets (${cops} police)`, cops * 120]); total += cops * 120; }
+    if (j.killedTarget && !j.spotted) { const v = Math.round(def.bounty * 0.5); rows.push(['Silent Night (never seen)', v]); total += v; }
+    if (j.overkill) { rows.push([`Overkill (${j.overkill} mutilations)`, j.overkill * 6]); total += j.overkill * 6; }
+    if (j.card) { rows.push(['Calling card (coal in the stocking)', 40]); total += 40; }
+    if (j.escaped.length) { const v = -j.escaped.length * 60; rows.push([`Witnesses escaped (${j.escaped.length})`, v]); total += v; }
+    if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
+    if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - bounty seized', 0], ['Bail', -loss]); total = -loss; }
+    total = Math.max(-d.coal, total);
+    d.coal += total; d.jobs++; d.kills += j.kills.length;
+    if (j.killedTarget && !busted) { def.done = true; d.crossed.push(fullName(def)); } else if (!busted && !j.killedTarget) { def.failed = j.targetEscaped || false; }
+    save.write();
+    if (total > 0) audio.play('coins_gather_medium');
+    const title = busted ? 'BUSTED' : j.killedTarget ? 'CROSSED OFF' : j.targetEscaped ? 'THEY GOT AWAY' : 'JOB ABANDONED';
+    const flavor = busted ? 'The cops dragged you out of the van. You were back on the street by midnight, but it cost you.' :
+      j.killedTarget ? pickFlavor(def) : 'The name stays on the list. For now.';
+    const el = screen(`<div class="center-panel panel"><h1>${title}</h1><div class="flavor">${esc(flavor)}</div>
+      ${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="${b < 0 ? 'neg' : ''}">${b >= 0 ? '+' : ''}${b}</span></div>`).join('')}
+      <div class="row total"><span>TOTAL</span><span>&#9670; ${total >= 0 ? '+' : ''}${total}</span></div>
+      <div class="btns"><button class="btn big" id="cont">BACK TO THE LAIR</button></div></div>`);
+    await fade(false);
+    el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.hub.render(); };
+  }
+  async killerDied() {
+    const d = save.data; const loss = Math.round(d.coal * 0.25);
+    d.coal -= loss; d.jobs++; d.kills += this.job?.kills.length || 0;
+    const def = this.job?.def, dead = this.job?.killedTarget && def && !def.done;
+    if (dead) { def.done = true; d.crossed.push(fullName(def)); }
+    save.write();
+    await new Promise(r => setTimeout(r, 1800));
+    await fade(true);
+    this.mode.exit?.();
+    this.mode = this.hub; await this.hub.enter();
+    clearLog();
+    const el = screen(`<div class="center-panel panel"><h1>YOU WERE PUT DOWN</h1><div class="flavor">Krampus doesn't stay dead. But it costs coal to crawl back out of the snow.${dead ? ` ${esc(def.first)} is still crossed off, but nobody pays a dead Krampus.` : ''}</div>
+      <div class="row total"><span>Lost</span><span class="neg">&#9670; -${loss}</span></div>
+      <div class="btns"><button class="btn big" id="cont">RISE AGAIN</button></div></div>`);
+    await fade(false);
+    el.querySelector('#cont').onclick = () => { audio.play('growl', { vol: 0.6 }); this.hub.render(); };
+  }
+  loop(t) {
+    const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t;
+    if (this.mode) {
+      this.mode.update(dt * (this.timeScale || 1));
+      if (this.mode.scene) this.psx.render(this.mode.scene, this.mode.camera);
+    }
+    requestAnimationFrame((t2) => this.loop(t2));
+  }
+}
+function pickFlavor(def) {
+  const n = def.first;
+  const opts = [`${n} won't be making the list next year.`, `Another name scratched out in red. ${n} was very naughty.`, `The neighbours will find ${n} in the morning. Merry Christmas.`, `${n}'s stocking is full of coal. And ${n}.`];
+  return opts[Math.floor(Math.random() * opts.length)];
+}
+
+const game = new Game();
+window.__game = game;
+game.boot().catch(e => { console.error(e); document.getElementById('load-text').textContent = 'Error: ' + e.message; });

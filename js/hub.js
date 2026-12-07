@@ -1,0 +1,171 @@
+// The Lair: Krampus' hideout. Naughty List, Armory, Tools, Skins, Vans.
+import * as THREE from 'three';
+import { loadGLB, loadTexture, pick, rand, cloneScene } from './assets.js';
+import { Actor } from './actor.js';
+import { audio } from './audio.js';
+import { save } from './save.js';
+import { WEAPONS, TOOLS, SKINS, CARS, TIERS } from './data.js';
+import { makeList, portrait, fullName } from './list.js';
+import { screen, hud, esc, log } from './ui.js';
+
+export class Hub {
+  constructor(game) { this.game = game; this.tab = 'list'; }
+  async build() {
+    const s = this.scene = new THREE.Scene();
+    s.background = new THREE.Color(0x050203);
+    s.fog = new THREE.Fog(0x050203, 6, 18);
+    this.camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+    s.add(new THREE.AmbientLight(0x402028, 0.7));
+    this.candles = [];
+    for (const [x, z, c] of [[-2.2, -1.4, 0xff6a2a], [2.4, -1.8, 0xff3a1a], [0.3, 2.2, 0xaa1010]]) {
+      const l = new THREE.PointLight(c, 6, 9, 1.4); l.position.set(x, 1.6, z); s.add(l); this.candles.push(l);
+    }
+    // room from Elegant Crow's modular house pack + derelict furniture (CC0)
+    const floor = (await loadGLB('assets/props/floor_4x4.glb')).scene;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const f = floor.clone(); f.position.set(i * 4, 0, j * 4); s.add(f); }
+    const wall = (await loadGLB('assets/props/wall_3x2.glb')).scene;
+    for (let i = -2; i <= 2; i++) { const w = wall.clone(); w.position.set(i * 2, 0, -4.5); s.add(w); const w2 = wall.clone(); w2.rotation.y = Math.PI / 2; w2.position.set(-5, 0, i * 2); s.add(w2); const w3 = wall.clone(); w3.rotation.y = Math.PI / 2; w3.position.set(5, 0, i * 2); s.add(w3); }
+    const place = async (url, x, z, ry = 0, sc = 1, y = 0) => { const g = await loadGLB(url); const o = cloneScene(g.scene); o.position.set(x, y, z); o.rotation.y = ry; o.scale.setScalar(sc); s.add(o); return o; };
+    const rim = new THREE.DirectionalLight(0x6080c0, 1.1); rim.position.set(3, 4, 5); s.add(rim);
+    await place('assets/props/couch.glb', -3.2, -3.4, 0.2);
+    await place('assets/props/mattress.glb', 3.4, -2.6, -0.4);
+    await place('assets/props/fridge.glb', 4.2, -3.9, -0.1);
+    await place('assets/props/shelf.glb', -4.4, 0.5, Math.PI / 2);
+    await place('assets/props/chair.glb', 1.8, 1.8, 2.4);
+    await place('assets/props/vase.glb', -4.2, -1.8, 0);
+    const tree = await place('assets/xmas/xmastree.glb', -2.6, 1.6, 0, 1.2);
+    this.treeLight = new THREE.PointLight(0x40ff60, 3, 5, 1.5); this.treeLight.position.set(-2.6, 1.4, 1.6); s.add(this.treeLight);
+    // a decapitated Santa on the floor
+    const santa = await place('assets/xmas/santa.glb', 2.4, -0.6, 0.6, 1);
+    try { const tex = await loadTexture('assets/xmas/santa_texture.png'); santa.traverse(o => { if (o.isMesh) { o.material = o.material.clone(); o.material.map = tex; o.material.color.set(0xffffff); o.material.needsUpdate = true; } }); } catch (e) { }
+    const bb = new THREE.Box3().setFromObject(santa); const sh = bb.max.y - bb.min.y;
+    santa.scale.setScalar(1.7 / sh); santa.rotation.set(-Math.PI / 2, 0, 0.6); santa.position.y = 0.15;
+    this.santa = santa;
+    this.killerPos = new THREE.Vector3(0, 0, -0.6);
+    this.t = 0;
+  }
+  async setKiller() {
+    if (this.killer && this.killer.modelName === save.data.skin) { await this.killer.setWeapon(WEAPONS.find(w => w.id === save.data.weapon)); return; }
+    if (this.killer) this.killer.dispose();
+    this.killer = await Actor.create(save.data.skin, 2.15);
+    this.killer.root.position.copy(this.killerPos);
+    this.scene.add(this.killer.root);
+    await this.killer.setWeapon(WEAPONS.find(w => w.id === save.data.weapon));
+  }
+  async enter() {
+    if (!this.scene) await this.build();
+    await this.setKiller();
+    if (!save.data.list || save.data.list.every(j => j.done || j.failed)) this.newList();
+    hud(false);
+    audio.stopAllLoops();
+    audio.playMusic('hub', 0.4);
+    this.render();
+  }
+  newList() {
+    save.data.list = makeList(this.game.world.houses, save.data.listNo++);
+    save.write();
+  }
+  exit() { screen(''); }
+  update(dt) {
+    this.t += dt;
+    const a = this.t * 0.12;
+    this.camera.position.set(Math.sin(a) * 1.6 + 1.2, 1.9 + Math.sin(this.t * 0.3) * 0.1, 4.2 + Math.cos(a) * 0.6);
+    this.camera.lookAt(0.6, 1.25, -0.6);
+    for (const [i, l] of this.candles.entries()) l.intensity = 5 + Math.sin(this.t * (7 + i) + i) * 0.8 + Math.random() * 0.8;
+    this.treeLight.color.setHSL((Math.floor(this.t * 1.5) % 3) / 3, 1, 0.5);
+    if (this.killer) {
+      this.killer.root.rotation.y = 0.35 + Math.sin(this.t * 0.4) * 0.12;
+      this.killer.animate(dt, 'idle', { weapon: true, menace: true });
+    }
+  }
+  // ---- UI --------------------------------------------------------------------
+  power() { return WEAPONS.find(w => w.id === save.data.weapon).dmg; }
+  canHunt(j) {
+    const r = TIERS[j.tier].req; if (!r) return true;
+    if (r.tool) return save.has(r.tool);
+    if (r.power) return WEAPONS.some(w => save.data.weapons.includes(w.id) && w.dmg >= r.power);
+    return true;
+  }
+  render() {
+    const d = save.data;
+    const tabs = [['list', 'NAUGHTY LIST'], ['armory', 'ARMORY'], ['tools', 'TOOLS'], ['skins', 'SKINS'], ['vans', 'VANS']];
+    const el = screen(`
+      <div class="hub">
+        <div class="hub-left">
+          <div class="hub-stats">
+            <div class="coal">${d.coal}</div>
+            <div>Names crossed off: <b>${d.kills}</b></div>
+            <div>Jobs done: ${d.jobs}</div>
+            <div>Weapon: ${esc(WEAPONS.find(w => w.id === d.weapon).name)}</div>
+          </div>
+          <div>
+            <div class="hub-tabs">${tabs.map(([k, n]) => `<button class="btn ${this.tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
+            <div style="margin-top:8px;color:#666;font-size:12px">Coal is earned for every name crossed off. Spend it on weapons and tools to reach harder targets.</div>
+          </div>
+        </div>
+        <div class="hub-right panel" id="hub-right"></div>
+      </div>`);
+    el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { audio.play('page_turn', { vol: 0.6 }); this.tab = b.dataset.tab; this.render(); });
+    const R = el.querySelector('#hub-right');
+    if (this.tab === 'list') this.renderList(R);
+    if (this.tab === 'armory') this.renderShop(R, 'ARMORY', 'Tools of the trade. Bigger blades, bigger bounties.', WEAPONS, 'weapons', 'weapon', w => `DMG ${w.dmg} · SPEED ${(1 / w.rate).toFixed(1)} · REACH ${w.reach}m${w.decap ? ' · DECAPITATES' : ''}${w.gun ? ' · LOUD' : ''}`);
+    if (this.tab === 'tools') this.renderTools(R);
+    if (this.tab === 'skins') this.renderShop(R, 'SKINS', 'Wear a different face for the job.', SKINS, 'skins', 'skin', () => '');
+    if (this.tab === 'vans') this.renderShop(R, 'VANS', 'Something to haul the sack in.', CARS, 'cars', 'car', () => '');
+  }
+  async renderList(R) {
+    const d = save.data;
+    R.innerHTML = `<h2>THE NAUGHTY LIST</h2><div class="sub">Checked twice. Every name has to go.</div>
+      <div class="list"><h3>~ LIST No. ${d.listNo - 1} ~</h3>${d.list.map((j, i) => this.entryHTML(j, i)).join('')}</div>
+      <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
+        <button class="btn" id="reroll">Check it twice (new list) · &#9670; 50</button>
+        <button class="btn" id="reset" style="opacity:.5">Reset save</button>
+      </div>`;
+    R.querySelectorAll('[data-hunt]').forEach(b => b.onclick = () => { audio.play('pencil_scribble', { vol: 0.7 }); this.game.startJob(d.list[+b.dataset.hunt]); });
+    R.querySelector('#reroll').disabled = d.coal < 50;
+    R.querySelector('#reroll').onclick = () => { d.coal -= 50; this.newList(); audio.play('page_turn'); this.render(); };
+    R.querySelector('#reset').onclick = () => { if (confirm('Wipe all progress?')) { save.reset(); this.newList(); this.setKiller(); this.render(); } };
+    for (const [i, j] of d.list.entries()) {
+      portrait(j.model).then(url => { const img = R.querySelector(`#pt-${i}`); if (img) img.src = url; });
+    }
+  }
+  entryHTML(j, i) {
+    const extras = j.extras.length ? `Household: ${j.extras.length} more naughty ${j.extras.length > 1 ? 'souls' : 'soul'}` : 'Lives alone';
+    const req = TIERS[j.tier].req; const can = this.canHunt(j);
+    const right = j.done ? `<div class="stamp">CROSSED OFF</div>` : j.failed ? `<div class="stamp" style="color:#555;border-color:#555">GOT AWAY</div>`
+      : `<div class="bounty">${j.bounty}</div>${!can ? `<div class="req">${esc(req.text)}</div>` : ''}<button class="btn" data-hunt="${i}" ${can ? '' : 'disabled'}>HUNT</button>`;
+    return `<div class="entry ${j.done ? 'done' : ''}">
+      <img id="pt-${i}" alt="">
+      <div><div class="nm">${esc(fullName(j))}</div>
+        <div class="meta">${esc(j.label)} · Age ${j.age} · ${esc(j.address)}<br>${extras}${j.asleep ? ' · Usually asleep' : ''}<br><span class="danger">${'&#9760;'.repeat(j.tier)}</span> ${esc(TIERS[j.tier].label)}</div>
+        <div class="sin">"${esc(j.sin)}"</div></div>
+      <div class="right">${right}</div></div>`;
+  }
+  renderShop(R, title, sub, items, ownKey, eqKey, stats) {
+    const d = save.data;
+    R.innerHTML = `<h2>${title}</h2><div class="sub">${sub}</div>` + items.map(it => {
+      const owned = d[ownKey].includes(it.id), eq = d[eqKey] === it.id;
+      return `<div class="shop-item ${owned ? 'owned' : ''}"><div><div class="nm">${esc(it.name)}</div>${it.desc ? `<div class="desc">${esc(it.desc)}</div>` : ''}<div class="stats">${stats(it)}</div></div>
+        <div class="act">${owned ? `<button class="btn ${eq ? 'sel' : ''}" data-eq="${it.id}">${eq ? 'EQUIPPED' : 'EQUIP'}</button>` : `<span class="price">${it.price}</span><button class="btn" data-buy="${it.id}" ${d.coal >= it.price ? '' : 'disabled'}>BUY</button>`}</div></div>`;
+    }).join('');
+    R.querySelectorAll('[data-buy]').forEach(b => b.onclick = async () => {
+      const it = items.find(x => x.id === b.dataset.buy); if (d.coal < it.price) return;
+      d.coal -= it.price; d[ownKey].push(it.id); d[eqKey] = it.id; save.write();
+      audio.play('coins_gather_medium', { vol: 0.8 }); audio.play(ownKey === 'weapons' ? 'weapon_upgrade' : 'select_2', { vol: 0.8 });
+      await this.setKiller(); this.render();
+    });
+    R.querySelectorAll('[data-eq]').forEach(b => b.onclick = async () => { d[eqKey] = b.dataset.eq; save.write(); audio.play(ownKey === 'weapons' ? 'weapon_equip' : 'select_1'); await this.setKiller(); this.render(); });
+  }
+  renderTools(R) {
+    const d = save.data;
+    R.innerHTML = `<h2>TOOLS</h2><div class="sub">Tricks of the trade. Some targets can't be reached without them.</div>` + TOOLS.map(t => {
+      const owned = d.tools.includes(t.id); const locked = t.needs && !d.tools.includes(t.needs);
+      return `<div class="shop-item ${owned ? 'owned' : ''}"><div><div class="nm">${esc(t.name)}</div><div class="desc">${esc(t.desc)}</div></div>
+        <div class="act">${owned ? '' : `<span class="price">${t.price}</span><button class="btn" data-buy="${t.id}" ${d.coal >= t.price && !locked ? '' : 'disabled'}>BUY</button>`}</div></div>`;
+    }).join('');
+    R.querySelectorAll('[data-buy]').forEach(b => b.onclick = () => {
+      const t = TOOLS.find(x => x.id === b.dataset.buy); if (d.coal < t.price) return;
+      d.coal -= t.price; d.tools.push(t.id); save.write(); audio.play('coins_gather_medium'); audio.play('keys_jingling', { vol: 0.6 }); this.render();
+    });
+  }
+}

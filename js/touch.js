@@ -37,6 +37,10 @@ export class TouchControls {
     }, { capture: true });
 
     this.root.addEventListener('pointerdown', e => this.hold(e));
+    // Cancel Safari's long-press gesture on held buttons while pointer events drive the game.
+    this.root.addEventListener('touchstart', e => {
+      if (e.target.closest('[data-hold]')) e.preventDefault();
+    }, { passive: false });
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
       this.root.addEventListener(type, e => this.release(e.pointerId));
     }

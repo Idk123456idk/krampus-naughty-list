@@ -12,7 +12,7 @@
   --gold: #d6b35a;
 }
 * { box-sizing: border-box; font-weight: normal !important; font-synthesis: none; }
-html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: 'HomeVideo', monospace; color: #ddd; user-select: none; }
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: 'HomeVideo', monospace; color: #ddd; -webkit-user-select: none; user-select: none; }
 #game { position: fixed; inset: 0; width: 100vw; height: 100vh; image-rendering: pixelated; display: block; cursor: crosshair; }
 .hidden { display: none !important; }
 
@@ -189,6 +189,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
   box-shadow: 2px 2px 0 #000;
   pointer-events: auto;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }

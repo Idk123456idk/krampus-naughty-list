@@ -88,7 +88,7 @@ export class Hub {
   }
   render() {
     const d = save.data;
-    const tabs = [['list', 'NAUGHTY LIST'], ['armory', 'ARMORY'], ['tools', 'TOOLS'], ['skins', 'SKINS'], ['vans', 'VANS']];
+    const tabs = [['list', 'NAUGHTY LIST'], ['armory', 'ARMORY'], ['tools', 'TOOLS'], ['skins', 'SKINS'], ['vans', 'VANS'], ['touch', 'TOUCH']];
     const el = screen(`
       <div class="hub">
         <div class="hub-left">
@@ -112,6 +112,7 @@ export class Hub {
     if (this.tab === 'tools') this.renderTools(R);
     if (this.tab === 'skins') this.renderShop(R, 'SKINS', 'Wear a different face for the job.', SKINS, 'skins', 'skin', () => '');
     if (this.tab === 'vans') this.renderShop(R, 'VANS', 'Something to haul the sack in.', CARS, 'cars', 'car', () => '');
+    if (this.tab === 'touch') this.game.touch.renderSettings(R);
   }
   async renderList(R) {
     const d = save.data;

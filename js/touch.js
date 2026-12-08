@@ -1,5 +1,19 @@
 import { $, setHud } from './ui.js';
 
+const SETTINGS_KEY = 'krampus-touch-controls-v1';
+const SETTINGS = {
+  size: {
+    label: 'BUTTON SIZE',
+    defaultValue: 'standard',
+    options: [['compact', 'COMPACT'], ['standard', 'STANDARD'], ['large', 'LARGE']],
+  },
+  layout: {
+    label: 'CONTROL SIDES',
+    defaultValue: 'standard',
+    options: [['standard', 'STEERING LEFT'], ['swapped', 'STEERING RIGHT']],
+  },
+};
+
 export class TouchControls {
   constructor(game) {
     this.game = game;
@@ -14,6 +28,8 @@ export class TouchControls {
     this.running = false;
     this.tap = null;
     this.active = false;
+    this.settings = this.loadSettings();
+    this.applySettings();
 
     if (matchMedia('(pointer: coarse)').matches) this.activate();
     document.addEventListener('pointerdown', e => {
@@ -57,6 +73,41 @@ export class TouchControls {
     if (this.active) return;
     this.active = true;
     document.documentElement.classList.add('touch-input');
+  }
+
+  loadSettings() {
+    let stored;
+    try { stored = JSON.parse(localStorage.getItem(SETTINGS_KEY)); } catch { }
+    return Object.fromEntries(Object.entries(SETTINGS).map(([key, { options, defaultValue }]) => {
+      const saved = stored?.[key];
+      return [key, options.some(([value]) => value === saved) ? saved : defaultValue];
+    }));
+  }
+
+  applySettings() {
+    document.documentElement.dataset.touchSize = this.settings.size;
+    document.documentElement.dataset.touchLayout = this.settings.layout;
+  }
+
+  renderSettings(panel) {
+    panel.innerHTML = `<h2>TOUCH CONTROLS</h2>
+      <form class="touch-settings">
+        ${Object.entries(SETTINGS).map(([key, { label, options }]) => `<fieldset>
+          <legend>${label}</legend>
+          <div class="touch-options">
+            ${options.map(([value, name]) => `<label class="touch-option">
+              <input type="radio" name="${key}" value="${value}" ${this.settings[key] === value ? 'checked' : ''}>
+              <span class="btn">${name}</span>
+            </label>`).join('')}
+          </div>
+          ${key === 'layout' ? '<p>Swaps the control groups when driving, walking, and indoors.</p>' : ''}
+        </fieldset>`).join('')}
+      </form>`;
+    panel.querySelector('form').addEventListener('change', ({ target }) => {
+      this.settings[target.name] = target.value;
+      this.applySettings();
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings)); } catch { }
+    });
   }
 
   update() {

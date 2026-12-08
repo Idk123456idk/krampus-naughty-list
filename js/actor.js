@@ -271,5 +271,10 @@ export class Actor {
     const w = this.weapon.def;
     return this.weapon.obj.localToWorld(out.set(0, w.len * (1 - w.grip) * 0.8, 0));
   }
-  dispose() { this.root.removeFromParent(); }
+  dispose() {
+    this.root.removeFromParent();
+    const skeletons = new Set();
+    this.root.traverse(node => { if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton); });
+    for (const skeleton of skeletons) skeleton.dispose();
+  }
 }

@@ -27,8 +27,9 @@ export async function furnishHouse(address) {
   const root = new THREE.Group();
   const shell = cloneScene((await loadGLB(WORLD + address.shell)).scene);
   // All five shells have their finished floor at local y = 1.
-  const [scaleX, floor, scaleZ] = address.scale;
-  shell.scale.fromArray(address.scale);
+  const [exteriorX, floor, exteriorZ] = address.scale;
+  const scaleX = exteriorX * 1.5, scaleZ = exteriorZ * 1.5;
+  shell.scale.set(scaleX, floor, scaleZ);
   shell.traverse(node => {
     const door = node.name.match(/_(door\d+|door_closet\d+|closet_door\d+)$/i);
     if (door && !plan.exteriorDoors.includes(door[1])) node.visible = false;

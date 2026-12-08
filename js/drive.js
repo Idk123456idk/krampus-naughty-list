@@ -38,21 +38,26 @@ export class Drive {
     this.group.add(this.head, this.headTarget); this.head.target = this.headTarget;
     this.beacon = new THREE.PointLight(0xff1010, 80, 30, 1.2); this.group.add(this.beacon);
     this.snow = new Snow(this.group, 2600);
-    // decorate lamp corners with Christmas props (CC0 packs)
+    // The map marks spots for decorations beside the streets.
     try {
       const xm = (await loadGLB('assets/xmas/christmas_props.glb')).scene;
       const find = (re) => { const r = []; xm.traverse(o => { if (re.test(o.name) && o.parent === xm) r.push(o); }); if (!r.length) xm.traverse(o => { if (re.test(o.name) && !r.some(p => p.getObjectById(o.id))) r.push(o); }); return r; };
-      const snowmen = find(/^Snowman/i), gifts = find(/^Gift/i);
       const tree = (await loadGLB('assets/xmas/xmastree.glb')).scene;
-      this.lamps.forEach((p, i) => {
-        let src = i % 3 === 0 ? tree : i % 3 === 1 ? pick(snowmen) : pick(gifts);
-        if (!src) return;
-        const o = cloneScene(src); o.position.set(0, 0, 0);
+      const props = {
+        'Christmas Tree': { models: [tree], height: 2.2 },
+        Snowman: { models: find(/^Snowman/i), height: 1.6 },
+        Gifts: { models: find(/^Gift/i), height: 0.6 },
+      };
+      for (const { tag, name, position } of g.world.village.records) {
+        if (tag !== 'decoration') continue;
+        const prop = props[name];
+        if (!prop?.models?.length) continue;
+        const o = cloneScene(pick(prop.models)); o.position.set(0, 0, 0);
         const b = new THREE.Box3().setFromObject(o); const h = b.max.y - b.min.y || 1;
-        o.scale.setScalar((src === tree ? 2.2 : i % 3 === 1 ? 1.6 : 0.6) / h);
-        o.position.set(p.x + 1.6, -0.2, p.z + 1.6); o.rotation.y = rand(0, 6);
+        o.scale.setScalar(prop.height / h);
+        o.position.fromArray(position); o.rotation.y = rand(0, 6);
         this.group.add(o);
-      });
+      }
     } catch (e) { console.warn(e); }
     this.field = this.makeField(); this.group.add(this.field.root);
   }

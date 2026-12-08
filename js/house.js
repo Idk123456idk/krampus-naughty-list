@@ -170,6 +170,15 @@ export class House {
     this.labels.clear(); tip('');
     this.setClip(false);
     this.scene.remove(this.root);
+    this.blood.clear();
+    this.root = null;
+    this.shell = null;
+    this.houseMeshes = [];
+    this.nav = [];
+    this.points = [];
+    this.spots = null;
+    this.hotspots = [];
+    this.game.psx.renderer?.renderLists?.dispose();
     this.k = null;
     this.job = null;
     this.victims = [];

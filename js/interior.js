@@ -33,7 +33,8 @@ export async function furnishHouse() {
   for (const [id, model, label] of [['breaker','fuse','BREAKER PANEL - cut the power'], ['tree','tree','CHRISTMAS TREE - leave a lump of coal']]) {
     const object = root.getObjectByName(model);
     const p = object.getWorldPosition(new THREE.Vector3());
-    const stand = grid.nearestPoint(p.x,p.z);
+    const [x, z] = plan.interactionStands?.[id] || [p.x, p.z];
+    const stand = grid.nearestPoint(x, z);
     spots[id] = stand;
     hotspots.push({ id, floor: 0, stand, p, r: id === 'breaker' ? .6 : .85, label });
   }

@@ -5,6 +5,7 @@ import { save } from './save.js';
 import { Hub } from './hub.js';
 import { Drive } from './drive.js';
 import { House } from './house.js';
+import { TouchControls } from './touch.js';
 import { $, screen, fade, hud, esc, clearLog } from './ui.js';
 import { WEAPONS } from './data.js';
 import { fullName } from './list.js';
@@ -16,14 +17,22 @@ class Game {
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, nx: 0, ny: 0 };
     this.mode = null;
+    let pointerType;
     addEventListener('keydown', (e) => { this.keys.add(e.code); this.mode?.onKey?.(e); });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
     this.canvas.addEventListener('mousemove', (e) => { this.setMouse(e); this.mode?.onMove?.(e); });
-    this.canvas.addEventListener('mousedown', (e) => { this.setMouse(e); this.mode?.onDown?.(e); });
-    this.canvas.addEventListener('dblclick', (e) => { this.setMouse(e); this.mode?.onDouble?.(e); });
+    this.canvas.addEventListener('pointerdown', (e) => { pointerType = e.pointerType; });
+    this.canvas.addEventListener('mousedown', (e) => {
+      if (pointerType !== 'touch') { this.setMouse(e); this.mode?.onDown?.(e); }
+    });
+    this.canvas.addEventListener('dblclick', (e) => {
+      if (pointerType !== 'touch') { this.setMouse(e); this.mode?.onDouble?.(e); }
+    });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('blur', () => this.keys.clear());
+    this.touch = new TouchControls(this);
   }
+  isKeyDown(code) { return this.keys.has(code) || this.touch.isHeld(code); }
   setMouse(e) { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.nx = e.clientX / innerWidth * 2 - 1; this.mouse.ny = -(e.clientY / innerHeight) * 2 + 1; }
   async boot() {
     save.load();
@@ -46,7 +55,7 @@ class Game {
     const el = screen(`<div class="title-screen">
       <h1>KRAMPUS</h1><h2>THE NAUGHTY LIST</h2>
       <p>He knows when you've been sleeping. He knows when you're awake.<br>Pick a name. Drive to their house. Cross them off.</p>
-      <p class="blink" style="color:#ccc">[ CLICK TO BEGIN ]</p>
+      <p class="blink" style="color:#ccc"><span class="mouse-start">[ CLICK TO BEGIN ]</span><span class="touch-start">[ TAP TO BEGIN ]</span></p>
       <p style="font-size:12px;color:#555">Contains graphic violence and gore.</p></div>`);
     el.firstElementChild.onclick = async () => {
       el.firstElementChild.onclick = null;
@@ -75,6 +84,7 @@ class Game {
     await fade(true);
     await this.setMode(this.house, this.job);
     await fade(false);
+    this.house.ready = true;
   }
   async leaveHouse() {
     await fade(true);
@@ -134,6 +144,7 @@ class Game {
   }
   loop(t) {
     const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t;
+    this.touch.update();
     if (this.mode) {
       this.mode.update(dt * (this.timeScale || 1));
       if (this.mode.scene) this.psx.render(this.mode.scene, this.mode.camera);

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Krampus: The Naughty List</title>
 <link rel="stylesheet" href="css/style.css">
 <script type="importmap">
@@ -28,12 +28,70 @@
   <div id="hud-prompt"></div>
   <div id="hud-speed"></div>
   <div id="hud-help"></div>
+  <div id="touch-hint"></div>
 </div>
 <div id="log"></div>
 <div id="cursor-tip"></div>
 
 <!-- Menus / screens -->
 <div id="screen"></div>
+<div id="touch-controls" aria-label="Touch controls" role="group" hidden>
+  <div class="touch-layout" data-layout="car">
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn touch-icon" data-hold="KeyA" aria-label="Steer left">◀</button>
+        <button type="button" class="btn touch-icon" data-hold="KeyD" aria-label="Steer right">▶</button>
+      </div>
+    </div>
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn" data-key="KeyH">HORN</button>
+        <button type="button" class="btn" id="touch-van" data-key="KeyE">GET OUT</button>
+      </div>
+      <div class="touch-row">
+        <button type="button" class="btn" data-hold="KeyS" aria-label="Brake or reverse">REV</button>
+        <button type="button" class="btn" data-hold="Space" aria-label="Handbrake">BRAKE</button>
+        <button type="button" class="btn" data-hold="KeyW">GAS</button>
+      </div>
+    </div>
+  </div>
+  <div class="touch-layout" data-layout="foot">
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn touch-icon" data-hold="KeyQ" aria-label="Rotate view left">↶</button>
+        <button type="button" class="btn touch-icon" data-hold="KeyR" aria-label="Rotate view right">↷</button>
+      </div>
+    </div>
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn" id="touch-get-in" data-key="KeyE" hidden>GET IN</button>
+        <button type="button" class="btn" id="touch-enter" data-key="KeyF" hidden>START JOB</button>
+      </div>
+      <div class="touch-row">
+        <button type="button" class="btn" data-run aria-pressed="false">RUN</button>
+        <button type="button" class="btn" data-stop>STOP</button>
+      </div>
+    </div>
+  </div>
+  <div class="touch-layout" data-layout="house">
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn touch-icon" data-zoom="1" aria-label="Zoom out">−</button>
+        <button type="button" class="btn touch-icon" data-zoom="-1" aria-label="Zoom in">+</button>
+      </div>
+      <div class="touch-row">
+        <button type="button" class="btn touch-icon" data-key="KeyQ" aria-label="Rotate view left">↶</button>
+        <button type="button" class="btn touch-icon" data-key="KeyE" aria-label="Rotate view right">↷</button>
+      </div>
+    </div>
+    <div class="touch-bank">
+      <div class="touch-row">
+        <button type="button" class="btn" data-run aria-pressed="false">RUN</button>
+        <button type="button" class="btn" data-stop>STOP</button>
+      </div>
+    </div>
+  </div>
+</div>
 <div id="fade"></div>
 
 <div id="loading">

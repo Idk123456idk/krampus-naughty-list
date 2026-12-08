@@ -118,7 +118,7 @@ export class House {
     this.updateHp();
     audio.playMusic('house', 0.32);
     audio.loop('clock', 'clock_ticking', 0.12);
-    this.onWheel = (e) => { this.camDist = clamp(this.camDist + Math.sign(e.deltaY) * 0.8, 5, 13); };
+    this.onWheel = (e) => this.zoom(Math.sign(e.deltaY));
     addEventListener('wheel', this.onWheel);
     this.applyFloorVisibility();
   }
@@ -279,9 +279,15 @@ export class House {
     this.game.canvas.style.cursor = cur;
     tip(text, e.clientX, e.clientY);
   }
+  stop() {
+    const k = this.k;
+    if (!k || k.dead || this.over) return;
+    k.path = []; k.goal = null; k.target = null; k.useHot = null;
+  }
+  zoom(direction) { this.camDist = clamp(this.camDist + direction * 0.8, 5, 13); }
   onDown(e) {
     if (!this.k || this.k.dead || this.over) return;
-    if (e.button === 2) { this.k.path = []; this.k.goal = null; this.k.target = null; this.k.useHot = null; return; }
+    if (e.button === 2) { this.stop(); return; }
     const t = this.pickAt(e.clientX, e.clientY); if (!t) return;
     const k = this.k; const run = this.game.keys.has('ShiftLeft') || this.game.keys.has('ShiftRight');
     k.target = null; k.useHot = null;
@@ -498,7 +504,7 @@ export class House {
   updateKiller(dt) {
     const k = this.k, w = k.weapon;
     if (k.dead) { k.deadT += dt; k.actor.animate(dt, 'dead', { deadT: k.deadT, faceDown: true, splay: 1.2 }); this.place(k); return; }
-    const run = k.run || this.game.keys.has('ShiftLeft');
+    const run = k.run || this.game.touch.running || this.game.keys.has('ShiftLeft');
     const speed = (run ? 4.2 : 2.3) * (save.has('hooves') ? 1.25 : 1);
     if (k.swing) {
       const sw = k.swing; sw.t += dt;

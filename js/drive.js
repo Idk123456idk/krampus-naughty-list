@@ -172,6 +172,8 @@ export class Drive {
   }
   nearHouse() { const p = this.foot ? this.foot.pos : this.car.pos; return Math.hypot(p.x - this.house.x, p.z - this.house.z) < this.houseR; }
   nearVan() { return this.foot && Math.hypot(this.foot.pos.x - this.car.pos.x, this.foot.pos.z - this.car.pos.z) < 3.8; }
+  canEnterHouse() { return this.dir === 'to' && this.nearHouse() && this.parked(); }
+  stop() { if (this.foot) this.foot.goal = null; }
   groundAt(e) {
     const n = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     this.ray.setFromCamera(n, this.camera);
@@ -179,7 +181,7 @@ export class Drive {
   }
   onDown(e) {
     const f = this.foot; if (!f || this.choosing || this.done) return;
-    if (e.button === 2) { f.goal = null; return; }
+    if (e.button === 2) { this.stop(); return; }
     const p = this.groundAt(e); if (!p) return;
     p.x = clamp(p.x, BOUNDS.x0, BOUNDS.x1); p.z = clamp(p.z, BOUNDS.z0, BOUNDS.z1);
     f.goal = p; f.run = this.game.keys.has('ShiftLeft') || this.game.keys.has('ShiftRight');
@@ -206,8 +208,8 @@ export class Drive {
     return hit;
   }
   updateFoot(dt) {
-    const f = this.foot, k = this.game.keys;
-    const run = f.run || k.has('ShiftLeft') || k.has('ShiftRight');
+    const f = this.foot, game = this.game;
+    const run = f.run || game.touch.running || game.keys.has('ShiftLeft') || game.keys.has('ShiftRight');
     const speed = (run ? 4.6 : 2.4) * (save.has('hooves') ? 1.25 : 1);
     let moving = false;
     if (f.goal) {
@@ -226,8 +228,8 @@ export class Drive {
     f.actor.animate(dt, moving ? (run ? 'run' : 'walk') : 'idle', { weapon: true, speed, menace: !moving });
     f.actor.root.position.set(f.pos.x, 0, f.pos.z); f.actor.root.rotation.y = f.yaw;
     // camera: high three-quarter view, rotatable
-    if (k.has('KeyQ')) this.footCamT -= dt * 2.2;
-    if (k.has('KeyR')) this.footCamT += dt * 2.2;
+    if (game.isKeyDown('KeyQ')) this.footCamT -= dt * 2.2;
+    if (game.isKeyDown('KeyR')) this.footCamT += dt * 2.2;
     this.footCam = lerp(this.footCam, this.footCamT, 1 - Math.exp(-dt * 6));
     const want = new THREE.Vector3(f.pos.x - Math.sin(this.footCam) * 7.5, 8.5, f.pos.z - Math.cos(this.footCam) * 7.5);
     this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
@@ -245,7 +247,7 @@ export class Drive {
     if (e.code === 'KeyH') audio.play('Car_Horn', { vol: 0.6 });
     if (this.choosing || this.done || this.busy) return;
     if (e.code === 'KeyE') { if (!this.foot) { if (this.dir === 'to' && this.parked()) this.chooseEntry(); else this.getOut(); } else if (this.nearVan()) this.getIn(); }
-    if (e.code === 'KeyF' && this.foot && this.dir === 'to' && this.nearHouse() && this.parked()) { this.foot.goal = null; this.chooseEntry(); }
+    if (e.code === 'KeyF' && this.foot && this.canEnterHouse()) { this.stop(); this.chooseEntry(); }
   }
   chooseEntry() {
     this.choosing = true;
@@ -300,12 +302,12 @@ export class Drive {
     car.sync();
   }
   update(dt) {
-    const g = this.game, k = g.keys, car = this.car; if (!car) return;
+    const g = this.game, car = this.car; if (!car) return;
     const maxSpeed = save.has('chains') ? 26 : 20;
-    const thr = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
-    const st = (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) - (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0);
+    const thr = (g.isKeyDown('KeyW') || g.isKeyDown('ArrowUp') ? 1 : 0) - (g.isKeyDown('KeyS') || g.isKeyDown('ArrowDown') ? 1 : 0);
+    const st = (g.isKeyDown('KeyA') || g.isKeyDown('ArrowLeft') ? 1 : 0) - (g.isKeyDown('KeyD') || g.isKeyDown('ArrowRight') ? 1 : 0);
     if (this.foot) this.physics(car, dt, 0, 0, true, maxSpeed); // empty van skids to a stop
-    else if (!this.choosing && !this.done) this.physics(car, dt, thr, st, k.has('Space'), maxSpeed);
+    else if (!this.choosing && !this.done) this.physics(car, dt, thr, st, g.isKeyDown('Space'), maxSpeed);
     const me = this.foot ? this.foot.pos : car.pos;
     // police AI
     if (this.police && !this.done) {
@@ -344,14 +346,16 @@ export class Drive {
     const aim = this.foot && this.dir === 'home' ? car.pos.clone().sub(me) : toD;
     const ang = Math.atan2(aim.x, aim.z) - Math.atan2(camF.x, camF.z);
     $('hud-arrow').style.transform = `translateX(-50%) rotate(${-ang}rad)`;
+    const interact = g.touch.active ? '' : '[E] ';
+    const enter = g.touch.active ? '' : '[F] ';
     if (this.dir === 'to') {
       const parked = this.parked(), inField = this.inField();
       this.arrived = parked;
-      const van = this.nearVan() ? '[E] GET IN THE VAN' : '';
+      const van = this.nearVan() ? interact + 'GET IN THE VAN' : '';
       let prompt;
       if (this.choosing) prompt = '';
-      else if (this.foot) prompt = this.nearHouse() ? (parked ? '[F] BREAK IN' : 'PARK THE VAN IN THE RED FIELD FIRST') + (van ? '   ' + van : '') : van || `${Math.round(dist)}m`;
-      else prompt = parked ? '[E] START THE JOB' : inField ? 'STOP THE VAN...' : dist < 25 ? 'PARK IN THE RED FIELD' : `${Math.round(dist)}m`;
+      else if (this.foot) prompt = this.nearHouse() ? (parked ? enter + 'BREAK IN' : 'PARK THE VAN IN THE RED FIELD FIRST') + (van ? '   ' + van : '') : van || `${Math.round(dist)}m`;
+      else prompt = parked ? interact + 'START THE JOB' : inField ? 'STOP THE VAN...' : dist < 25 ? 'PARK IN THE RED FIELD' : `${Math.round(dist)}m`;
       setHud('hud-prompt', prompt);
       // field pulses; goes solid once you're parked in it
       const F = this.field, t = performance.now() / 1000;
@@ -362,7 +366,7 @@ export class Drive {
       if (parked && !this.wasParked) audio.play('Car_Parking_Brake', { vol: 0.6 });
       this.wasParked = parked;
     } else if (!this.done) {
-      setHud('hud-prompt', this.nearVan() ? '[E] GET IN THE VAN' : `${Math.round(dist)}m to the edge of town`);
+      setHud('hud-prompt', this.nearVan() ? interact + 'GET IN THE VAN' : `${Math.round(dist)}m to the edge of town`);
       if (dist < 14) { this.done = true; audio.play('Car_Parking_Brake', { vol: 0.7 }); g.finishJob(false); }
     }
   }

@@ -1,3 +1,4 @@
+import { releaseCharacterCache } from './assets.js';
 import { PSXRenderer } from './psx.js';
 import { readVillage } from './village.js';
 import { audio } from './audio.js';
@@ -68,6 +69,7 @@ class Game {
   }
   async setMode(m, ...args) {
     if (this.mode && this.mode !== m) this.mode.exit?.();
+    if (this.mode === this.house && this.mode !== m) await releaseCharacterCache(save.data.skin);
     this.mode = m;
     await m.enter(...args);
   }
@@ -95,6 +97,7 @@ class Game {
     const j = this.job, d = save.data, def = j.def;
     await fade(true);
     this.mode.exit?.();
+    if (this.mode === this.house) await releaseCharacterCache(save.data.skin);
     this.mode = this.hub; await this.hub.enter();
     clearLog();
     const rows = [];
@@ -134,6 +137,7 @@ class Game {
     await new Promise(r => setTimeout(r, 1800));
     await fade(true);
     this.mode.exit?.();
+    if (this.mode === this.house) await releaseCharacterCache(save.data.skin);
     this.mode = this.hub; await this.hub.enter();
     clearLog();
     const el = screen(`<div class="center-panel panel"><h1>YOU WERE PUT DOWN</h1><div class="flavor">Krampus doesn't stay dead. But it costs coal to crawl back out of the snow.${dead ? ` ${esc(def.first)} is still crossed off, but nobody pays a dead Krampus.` : ''}</div>

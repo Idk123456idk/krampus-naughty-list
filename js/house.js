@@ -104,10 +104,13 @@ export class House {
     const doorDistance = p => Math.min(p.p.distanceTo(spot.p), p.p.distanceTo(this.spots.front.p));
     const takePoi = pred => {
       const matching = free.filter(pred);
-      const options = matching.length ? matching : free.filter(p => !p.bed);
+      const available = free.filter(p => !p.bed);
+      const options = matching.length ? matching : available.length ? available : free.length ? free : this.points.filter(p => !p.bed);
+      if (!options.length) return { floor: 0, p: spot.p.clone(), yaw: spot.yaw, act: 'stand', bed: false };
       const awayFromDoors = options.filter(p => doorDistance(p) >= 3);
       const p = awayFromDoors.length ? pick(awayFromDoors) : options.reduce((a, b) => doorDistance(a) >= doorDistance(b) ? a : b);
-      free.splice(free.indexOf(p), 1);
+      const index = free.indexOf(p);
+      if (index >= 0) free.splice(index, 1);
       return p;
     };
     for (const p of people) {

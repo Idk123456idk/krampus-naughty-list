@@ -84,6 +84,7 @@ class Game {
     await fade(true);
     await this.setMode(this.house, this.job);
     await fade(false);
+    this.house.ready = true;
   }
   async leaveHouse() {
     await fade(true);

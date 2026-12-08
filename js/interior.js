@@ -5,27 +5,30 @@ import { NavGrid } from './nav.js';
 const WORLD = 'assets/world/frostmill/';
 const radians = THREE.MathUtils.degToRad;
 
-function furnishedGrid(grid, floor, items) {
+function furnishedGrid(grid, floor, items, scaleX, scaleZ) {
+  const x0 = grid.x0 * scaleX, y0 = grid.y0 * scaleZ;
+  const stepX = grid.step * scaleX, stepZ = grid.step * scaleZ;
   const walkOver = new Set(['rug', 'round-rug', 'tv', 'fuse']);
   const boxes = items.filter(item => !walkOver.has(item.name))
     .map(item => new THREE.Box3().setFromObject(item, true).expandByScalar(.18));
   const rows = grid.rows.map((row, j) => {
-    const z = -(grid.y0 + (j + .5) * grid.step);
+    const z = -(y0 + (j + .5) * stepZ);
     return Array.from(row, (cell, i) => {
       if (cell === '0') return cell;
-      const x = grid.x0 + (i + .5) * grid.step;
+      const x = x0 + (i + .5) * stepX;
       return boxes.some(b => x > b.min.x && x < b.max.x && z > b.min.z && z < b.max.z) ? '0' : '1';
     }).join('');
   });
-  return new NavGrid({ ...grid, rows }, floor);
+  return new NavGrid({ ...grid, x0, y0, stepX, stepZ, rows }, floor);
 }
 
 export async function furnishHouse(address) {
   const plan = address.plan;
   const root = new THREE.Group();
   const shell = cloneScene((await loadGLB(WORLD + address.shell)).scene);
-  const floor = address.scale[1]; // All five shells have their finished floor at local y = 1.
-  shell.scale.y = address.scale[1];
+  // All five shells have their finished floor at local y = 1.
+  const [scaleX, floor, scaleZ] = address.scale;
+  shell.scale.fromArray(address.scale);
   shell.traverse(node => {
     const door = node.name.match(/_(door\d+|door_closet\d+|closet_door\d+)$/i);
     if (door && !plan.exteriorDoors.includes(door[1])) node.visible = false;
@@ -40,7 +43,7 @@ export async function furnishHouse(address) {
     const item = new THREE.Group();
     item.add(model);
     item.name = name;
-    item.position.set(x, floor + lift, z);
+    item.position.set(x * scaleX, floor + lift, z * scaleZ);
     item.rotation.y = radians(yaw);
     item.scale.setScalar(scale);
     return item;
@@ -49,17 +52,17 @@ export async function furnishHouse(address) {
   root.updateMatrixWorld(true);
   const meshes = [];
   root.traverseVisible(node => { if (node.isMesh) meshes.push(node); });
-  const grid = furnishedGrid(plan.grid, floor, furniture);
+  const grid = furnishedGrid(plan.grid, floor, furniture, scaleX, scaleZ);
   const points = plan.points.map(({ id, at: [x,z], yaw, act }) => ({
     id, floor: 0, yaw: radians(yaw), act, bed: act === 'sleep', lift: act === 'sleep' ? .49 : 0,
-    p: act === 'stand' ? grid.nearestPoint(x,z) : new THREE.Vector3(x, floor, z),
+    p: act === 'stand' ? grid.nearestPoint(x * scaleX, z * scaleZ) : new THREE.Vector3(x * scaleX, floor, z * scaleZ),
   }));
   const spots = {}, hotspots = [];
   for (const [id, entry] of Object.entries(plan.entries)) {
-    const stand = grid.nearestPoint(...entry.inside);
+    const stand = grid.nearestPoint(entry.inside[0] * scaleX, entry.inside[1] * scaleZ);
     spots[id] = { floor: 0, p: stand, yaw: radians(entry.outward + 180) };
-    hotspots.push({ id, floor: 0, stand, r: .7, label: entry.label + ' - leave',
-      p: new THREE.Vector3(entry.at[0], floor, entry.at[1]) });
+    hotspots.push({ id, floor: 0, stand, r: .7 * Math.max(scaleX, scaleZ), label: entry.label + ' - leave',
+      p: new THREE.Vector3(entry.at[0] * scaleX, floor, entry.at[1] * scaleZ) });
   }
   for (const [id, model, label] of [['breaker','fuse','BREAKER PANEL - cut the power'], ['tree','tree','CHRISTMAS TREE - leave a lump of coal']]) {
     const p = root.getObjectByName(model).position.clone();

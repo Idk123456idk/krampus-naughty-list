@@ -121,7 +121,7 @@ export class TouchControls {
     if (!this.screen.firstElementChild && !this.fade.classList.contains('on')) {
       if (mode === drive && drive?.car && !drive.done && !drive.busy && !drive.choosing) {
         view = drive.foot ? 'foot' : 'car';
-      } else if (mode === house && house?.k && !house.k.dead && !house.over) {
+      } else if (mode === house && house?.ready && !house.k.dead && !house.over) {
         view = 'house';
       }
     }

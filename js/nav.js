@@ -3,7 +3,8 @@ import * as THREE from 'three';
 
 export class NavGrid {
   constructor(g, floorY) {
-    this.x0 = g.x0; this.y0 = g.y0; this.step = g.step; this.nx = g.nx; this.ny = g.ny; this.floorY = floorY;
+    this.x0 = g.x0; this.y0 = g.y0; this.nx = g.nx; this.ny = g.ny; this.floorY = floorY;
+    this.stepX = g.stepX ?? g.step; this.stepZ = g.stepZ ?? g.step;
     this.cells = new Uint8Array(this.nx * this.ny);
     g.rows.forEach((row, j) => { for (let i = 0; i < this.nx; i++) this.cells[j * this.nx + i] = row[i] === '1' ? 1 : 0; });
     // keep only the largest connected component
@@ -27,8 +28,8 @@ export class NavGrid {
     for (let k = 0; k < this.cells.length; k++) this.walk[k] = comp[k] === best ? 1 : 0;
     this.walkList = []; for (let k = 0; k < this.walk.length; k++) if (this.walk[k]) this.walkList.push(k);
   }
-  cellOf(x, z) { return [Math.floor((x - this.x0) / this.step), Math.floor((-z - this.y0) / this.step)]; }
-  center(i, j, out = new THREE.Vector3()) { return out.set(this.x0 + (i + 0.5) * this.step, this.floorY, -(this.y0 + (j + 0.5) * this.step)); }
+  cellOf(x, z) { return [Math.floor((x - this.x0) / this.stepX), Math.floor((-z - this.y0) / this.stepZ)]; }
+  center(i, j, out = new THREE.Vector3()) { return out.set(this.x0 + (i + 0.5) * this.stepX, this.floorY, -(this.y0 + (j + 0.5) * this.stepZ)); }
   ok(i, j) { return i >= 0 && j >= 0 && i < this.nx && j < this.ny && this.walk[j * this.nx + i] === 1; }
   solid(i, j) { return !(i >= 0 && j >= 0 && i < this.nx && j < this.ny && this.cells[j * this.nx + i] === 1); }
   nearest(x, z, maxR = 40) {

@@ -35,7 +35,7 @@ const SNOWY = /grass|hedge|bush|soil|lawn|plants/i;
 export function crunchTexture(t) {
   if (!t) return t;
   t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestMipmapNearestFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
   t.anisotropy = 1;
   t.needsUpdate = true;
   return t;
@@ -55,10 +55,13 @@ export function convertMaterial(m, meshName = '') {
     emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0, 0, 0),
     emissiveMap: crunchTexture(m.emissiveMap) || null,
     vertexColors: m.vertexColors,
+    polygonOffset: /carpet|rug/i.test(meshName),
+    polygonOffsetFactor: /carpet|rug/i.test(meshName) ? -2 : 0,
+    polygonOffsetUnits: /carpet|rug/i.test(meshName) ? -4 : 0,
   });
   if (n.alphaTest > 0) n.transparent = false;
   n.userData.converted = true;
-  return psxify(n, { snow });
+  return psxify(n, { snow, stable: /wall|floor|road|terrain|carpet|rug/i.test(meshName) });
 }
 
 export function prepareScene(root) {
@@ -66,7 +69,7 @@ export function prepareScene(root) {
   root.traverse((o) => {
     if (!o.isMesh) return;
     const conv = (m) => {
-      const key = m.uuid + (SNOWY.test(o.name) ? 's' : '');
+      const key = m.uuid + (SNOWY.test(o.name) ? 's' : '') + (/carpet|rug/i.test(o.name) ? '-rug' : '');
       if (!done.has(key)) done.set(key, convertMaterial(m, o.name));
       return done.get(key);
     };
@@ -101,3 +104,4 @@ export const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export function angleLerp(a, b, t) { let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2; return a + d * t; }
+

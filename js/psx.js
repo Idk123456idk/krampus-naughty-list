@@ -64,7 +64,7 @@ export function psxify(mat, opts = {}) {
   const snow = !!opts.snow;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSnap = SNAP;
-    shader.vertexShader = 'uniform vec2 uSnap;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+    if (!opts.stable) shader.vertexShader = 'uniform vec2 uSnap;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       { vec4 sp = gl_Position; sp.xyz /= sp.w; sp.xy = floor(sp.xy * uSnap + 0.5) / uSnap; sp.xyz *= sp.w; gl_Position = sp; }`);
     // Cutaway caps: while the house is sliced open, the inside (back faces) of cut walls/objects is
     // painted a flat dark colour so walls read as solid instead of hollow shells.
@@ -77,6 +77,7 @@ export function psxify(mat, opts = {}) {
         { float l = dot(diffuseColor.rgb, vec3(0.3,0.59,0.11)); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72,0.76,0.86) * (0.75 + l*0.6), 0.85); }`);
     }
   };
-  mat.customProgramCacheKey = () => snow ? 'psx-snow' : 'psx';
+  mat.customProgramCacheKey = () => (snow ? 'psx-snow' : 'psx') + (opts.stable ? '-stable' : '');
   return mat;
 }
+

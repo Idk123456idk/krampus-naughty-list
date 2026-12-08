@@ -14,7 +14,11 @@ export async function furnishHouse() {
   const grid = new NavGrid(plan.grid, plan.floor);
   const meshes = [];
   root.updateMatrixWorld(true);
-  root.traverseVisible(node => { if (node.isMesh) meshes.push(node); });
+  root.traverseVisible(node => {
+    if (!node.isMesh) return;
+    if (/carpet|rug/i.test(node.name)) node.renderOrder = 1;
+    meshes.push(node);
+  });
   const points = plan.points.map(({ id, at: [x,z], yaw, act, lift = 0 }) => ({
     id, floor: 0, yaw: radians(yaw), act, bed: act === 'sleep', lift,
     p: act === 'stand' ? grid.nearestPoint(x,z) : new THREE.Vector3(x, plan.floor, z),
@@ -43,3 +47,4 @@ export function outsideEntry(address, entryId) {
   point.applyAxisAngle(new THREE.Vector3(0,1,0), radians(address.yaw));
   return point.add(new THREE.Vector3(address.pos[0], 0, address.pos[2]));
 }
+

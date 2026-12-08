@@ -11,7 +11,7 @@ import { WEAPONS } from './data.js';
 import { buildVillage } from './village.js';
 import { outsideEntry } from './interior.js';
 
-const BOUNDS = { x0: -126, x1: 128, z0: -110, z1: 117 };
+const BOUNDS = { x0: -155, x1: 155, z0: -155, z1: 155 };
 
 class Car {
   constructor(obj) {
@@ -28,12 +28,14 @@ export class Drive {
     const village = await buildVillage(g.world.village);
     this.scene = village.scene;
     this.colliders = village.colliders;
+    this.roads = village.roads;
+    this.terrain = village.terrain;
     this.group = new THREE.Group();
     this.group.add(new THREE.HemisphereLight(0x7080b0, 0x101018, 0.9));
     const moon = new THREE.DirectionalLight(0x8899dd, 0.9); moon.position.set(-40, 80, 30); this.group.add(moon);
     this.lamps = village.lamps;
     this.lampLights = [];
-    for (let i = 0; i < 6; i++) { const l = new THREE.PointLight(0xffc070, 30, 20, 1.5); this.group.add(l); this.lampLights.push(l); }
+    for (let i = 0; i < 8; i++) { const l = new THREE.PointLight(0xffc070, 110, 32, 1.5); this.group.add(l); this.lampLights.push(l); }
     this.head = new THREE.SpotLight(0xfff2cc, 120, 45, 0.55, 0.5, 1.2); this.headTarget = new THREE.Object3D();
     this.group.add(this.head, this.headTarget); this.head.target = this.headTarget;
     this.beacon = new THREE.PointLight(0xff1010, 80, 30, 1.2); this.group.add(this.beacon);
@@ -113,7 +115,7 @@ export class Drive {
     const house = g.world.houses[job.def.house];
     this.address = house;
     this.house = new THREE.Vector3(house.pos[0], 0, house.pos[2]);
-    this.houseR = 14;
+    this.houseR = 17;
     if (dir === 'to') { this.car.pos.copy(g.world.village.start); this.car.heading = g.world.village.heading; this.placeField(house); this.dest = this.field.pos; }
     else { this.car.pos.copy(job.parked.pos); this.car.heading = job.parked.heading; this.dest = g.world.village.start; this.field.root.visible = false; }
     this.car.speed = 0; this.car.sync();
@@ -179,10 +181,14 @@ export class Drive {
   nearVan() { return this.foot && Math.hypot(this.foot.pos.x - this.car.pos.x, this.foot.pos.z - this.car.pos.z) < 3.8; }
   canEnterHouse() { return this.dir === 'to' && this.nearHouse() && this.parked(); }
   stop() { if (this.foot) this.foot.goal = null; }
+  surfaceAt(x, z) {
+    this.ray.set(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
+    return this.ray.intersectObjects([...this.roads, this.terrain], false)[0]?.point.y ?? 0;
+  }
   groundAt(e) {
     const n = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     this.ray.setFromCamera(n, this.camera);
-    return this.ray.ray.intersectPlane(this.ground, new THREE.Vector3());
+    return this.ray.intersectObjects([...this.roads, this.terrain], false)[0]?.point || null;
   }
   onDown(e) {
     const f = this.foot; if (!f || this.choosing || this.done) return;
@@ -210,6 +216,7 @@ export class Drive {
       else p.addScaledVector(fw, Math.sign(lz || 1) * pz);
     }
     p.x = clamp(p.x, BOUNDS.x0, BOUNDS.x1); p.z = clamp(p.z, BOUNDS.z0, BOUNDS.z1);
+    p.y = this.surfaceAt(p.x, p.z);
     return hit;
   }
   updateFoot(dt) {
@@ -231,15 +238,15 @@ export class Drive {
     }
     if (moving) { f.stepT -= dt; if (f.stepT <= 0) { f.stepT = run ? 0.3 : 0.5; audio.play('foley_footstep_vinyl_' + (1 + Math.floor(Math.random() * 4)), { vol: run ? 0.3 : 0.16, rate: 0.6 }); } }
     f.actor.animate(dt, moving ? (run ? 'run' : 'walk') : 'idle', { weapon: true, speed, menace: !moving });
-    f.actor.root.position.set(f.pos.x, 0, f.pos.z); f.actor.root.rotation.y = f.yaw;
+    f.actor.root.position.set(f.pos.x, f.pos.y, f.pos.z); f.actor.root.rotation.y = f.yaw;
     // camera: high three-quarter view, rotatable
     if (game.isKeyDown('KeyQ')) this.footCamT -= dt * 2.2;
     if (game.isKeyDown('KeyR')) this.footCamT += dt * 2.2;
     this.footCam = lerp(this.footCam, this.footCamT, 1 - Math.exp(-dt * 6));
-    const want = new THREE.Vector3(f.pos.x - Math.sin(this.footCam) * 7.5, 8.5, f.pos.z - Math.cos(this.footCam) * 7.5);
+    const want = new THREE.Vector3(f.pos.x - Math.sin(this.footCam) * 7.5, f.pos.y + 8.5, f.pos.z - Math.cos(this.footCam) * 7.5);
     this.camPos.lerp(want, 1 - Math.exp(-dt * 5));
     this.camera.position.copy(this.camPos);
-    this.camera.lookAt(f.pos.x, 1, f.pos.z);
+    this.camera.lookAt(f.pos.x, f.pos.y + 1, f.pos.z);
   }
   exit() {
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
@@ -304,6 +311,7 @@ export class Drive {
     car.heading += turn * dt;
     car.pos.addScaledVector(car.fwd(), car.speed * dt);
     this.collide(car);
+    car.pos.y = this.surfaceAt(car.pos.x, car.pos.z);
     car.sync();
   }
   update(dt) {
@@ -331,14 +339,14 @@ export class Drive {
       const want = car.pos.clone().addScaledVector(f, -8.5).add(new THREE.Vector3(0, 3.6, 0));
       this.camPos.lerp(want, 1 - Math.exp(-dt * 4));
       this.camera.position.copy(this.camPos);
-      this.camera.lookAt(car.pos.x + f.x * 4, 1.2, car.pos.z + f.z * 4);
+      this.camera.lookAt(car.pos.x + f.x * 4, car.pos.y + 1.2, car.pos.z + f.z * 4);
     }
     // lights
     this.head.position.copy(car.pos).addScaledVector(f, 2.2).setY(1.0);
     this.headTarget.position.copy(car.pos).addScaledVector(f, 14).setY(0);
     if ((this.lampT = (this.lampT || 0) - dt) <= 0) {
       this.lampT = 0.4;
-      const near = [...this.lamps].sort((a, b) => a.distanceToSquared(car.pos) - b.distanceToSquared(car.pos)).slice(0, this.lampLights.length);
+      const near = [...this.lamps].sort((a, b) => a.distanceToSquared(me) - b.distanceToSquared(me)).slice(0, this.lampLights.length);
       near.forEach((p, i) => this.lampLights[i].position.copy(p));
     }
     this.beacon.intensity = 60 + Math.sin(performance.now() / 200) * 40;
@@ -376,3 +384,4 @@ export class Drive {
     }
   }
 }
+

@@ -23,12 +23,7 @@ export class House {
     this.group = new THREE.Group();
     this.hemi = new THREE.HemisphereLight(0x8090c0, 0x201010, 0.45); this.group.add(this.hemi);
     this.moon = new THREE.DirectionalLight(0x6070b0, 0.5); this.moon.position.set(-20, 30, 10); this.group.add(this.moon);
-    this.roomLights = Array.from({ length: 4 }, () => {
-      const light = new THREE.PointLight(0xffdfac, 9, 7.5, 1.3);
-      light.userData.floor = 0;
-      this.group.add(light);
-      return light;
-    });
+    this.roomLights = [];
     this.tvLight = new THREE.PointLight(0x7794ff, 5, 5, 1.4); this.group.add(this.tvLight);
     this.treeLight = new THREE.PointLight(0xff6050, 3, 3.5, 1.4); this.group.add(this.treeLight);
     this.killerLight = new THREE.PointLight(0xff2a10, 4, 4.5, 1.5); this.group.add(this.killerLight);
@@ -47,7 +42,14 @@ export class House {
     this.spots = room.spots;
     this.hotspots = room.hotspots;
     this.scene.add(this.root);
-    room.lights.forEach(([x, z], i) => this.roomLights[i].position.set(x, room.floor + 2.15, z));
+    for (const light of this.roomLights) this.group.remove(light);
+    this.roomLights = room.lights.map(([x, y, z]) => {
+      const light = new THREE.PointLight(0xffcf8d, 15, 11, 1.5);
+      light.position.set(x, y, z);
+      light.userData.floor = 0;
+      this.group.add(light);
+      return light;
+    });
     this.tvLight.position.copy(this.root.getObjectByName('tv').position).y += .46;
     this.treeLight.position.copy(this.root.getObjectByName('tree').position).y += .95;
   }
@@ -205,8 +207,8 @@ export class House {
   updateHp() { $('hud-hp-fill').style.width = Math.max(0, this.k.hp / this.k.maxHp * 100) + '%'; }
   applyFloorVisibility() {
     const f = this.k.floor;
-    CLIP.constant = this.floorY[f] + 1.45;
-    for (const l of this.roomLights) l.intensity = this.power && l.userData.floor === f ? 5.5 : 0;
+    CLIP.constant = 1000;
+    for (const l of this.roomLights) l.intensity = this.power && l.userData.floor === f ? 15 : 0;
     this.tvLight.intensity = this.power && f === 0 ? 6 : 0;
     this.treeLight.intensity = f === 0 && this.power ? 3 : 0;
     this.hemi.intensity = this.power ? 0.75 : 0.18;
@@ -511,7 +513,7 @@ export class House {
     }
     // camera
     this.camYaw = angleLerp(this.camYaw, this.camYawT, 1 - Math.exp(-dt * 6));
-    const pitch = 0.98, d = this.camDist;
+    const pitch = 1.18, d = this.camDist;
     const focus = k.pos.clone().setY(this.floorY[k.floor] + 0.9);
     const want = focus.clone().add(new THREE.Vector3(Math.sin(this.camYaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(this.camYaw) * Math.cos(pitch) * d));
     this.camPos = this.camPos ? this.camPos.lerp(want, 1 - Math.exp(-dt * 5)) : want;
@@ -738,3 +740,4 @@ export class House {
     }
   }
 }
+

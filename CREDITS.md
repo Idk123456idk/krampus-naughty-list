@@ -48,3 +48,7 @@ Layout supplied by the owner through Fieldwork. Architecture uses ElegantCrow's 
 
 - https://elegantcrow.itch.io/retro-modular-house-pack
 - https://dissonantvoid.itch.io/psx-retro-interior-pack
+
+## Edited village
+
+Village layout, terrain and building placements supplied by the owner through Fieldwork. Road and streetlamp models come from the supplied Urban_Modular_Demo library. Tree01 and Tree03 come from the supplied Retro Tree Pack library. The shipped tree file contains the two existing models used by this map.

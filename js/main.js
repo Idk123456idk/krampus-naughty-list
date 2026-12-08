@@ -42,6 +42,11 @@ class Game {
     prog(0.02, 'Reading the list...');
     const village = await readVillage();
     this.world = { village, houses: village.houses };
+    if (save.data.list) for (const job of save.data.list) {
+      job.house = Number.isInteger(job.house) ? ((job.house % village.houses.length) + village.houses.length) % village.houses.length : 0;
+      job.address = village.houses[job.house].name;
+    }
+    save.write();
     prog(0.65, 'Waking Frostmill Hollow...');
     this.hub = new Hub(this); this.drive = new Drive(this); this.house = new House(this);
     await this.hub.build();
@@ -165,3 +170,4 @@ function pickFlavor(def) {
 const game = new Game();
 window.__game = game;
 game.boot().catch(e => { console.error(e); document.getElementById('load-text').textContent = 'Error: ' + e.message; });
+

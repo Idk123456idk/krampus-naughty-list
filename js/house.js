@@ -47,8 +47,7 @@ export class House {
     this.spots = room.spots;
     this.hotspots = room.hotspots;
     this.scene.add(this.root);
-    const [scaleX, , scaleZ] = address.scale;
-    address.plan.lights.forEach(([x, z], i) => this.roomLights[i].position.set(x * scaleX, room.floor + 2.15, z * scaleZ));
+    room.lights.forEach(([x, z], i) => this.roomLights[i].position.set(x, room.floor + 2.15, z));
     this.tvLight.position.copy(this.root.getObjectByName('tv').position).y += .46;
     this.treeLight.position.copy(this.root.getObjectByName('tree').position).y += .95;
   }
@@ -83,7 +82,7 @@ export class House {
     this.confirmLeave = false;
     this.blood.clear();
     this.power = true; this.policeT = -1; this.copsArrived = false; this.over = false; this.camYaw = Math.PI * 0.25; this.camYawT = this.camYaw;
-    const houseScale = Math.max(address.scale[0], address.scale[2]);
+    const houseScale = 1.65;
     this.camDist = 9 * houseScale;
     this.camMaxDist = 13 * houseScale;
     this.calledCard = false;

@@ -40,3 +40,11 @@ Frostmill Hollow uses CC0 models from the owner's Fieldwork library. Original pa
 ## Code
 - [three.js](https://threejs.org) r165, MIT License
 - Blood, snow, dithering and the PSX look are runtime code effects, not image assets.
+
+
+## Custom House 1 build
+
+Layout supplied by the owner through Fieldwork. Architecture uses ElegantCrow's Retro Modular House Pack. Furniture and fixtures use DissonantVoid's PSX modular house interior pack.
+
+- https://elegantcrow.itch.io/retro-modular-house-pack
+- https://dissonantvoid.itch.io/psx-retro-interior-pack

@@ -6,6 +6,28 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const loader = new GLTFLoader();
 const cache = new Map();
+const transient = new Set();
+export async function releaseCharacterCache(keepModel) {
+  const entries = [...transient];
+  transient.clear();
+  for (const url of entries) {
+    if (url === `assets/characters/${keepModel}.glb`) { transient.add(url); continue; }
+    const pending = cache.get(url);
+    cache.delete(url);
+    if (!pending) continue;
+    try {
+      const gltf = await pending;
+      const geometries = new Set(), materials = new Set(), textures = new Set();
+      gltf.scene.traverse(o => {
+        if (o.geometry) geometries.add(o.geometry);
+        if (o.material) for (const m of [].concat(o.material)) materials.add(m);
+      });
+      for (const m of materials) { for (const v of Object.values(m)) if (v?.isTexture) textures.add(v); m.dispose(); }
+      for (const g of geometries) g.dispose();
+      for (const t of textures) t.dispose();
+    } catch (e) { console.warn('Asset cleanup', e); }
+  }
+}
 const texLoader = new THREE.TextureLoader();
 
 const SNOWY = /grass|hedge|bush|soil|lawn|plants/i;
@@ -55,10 +77,13 @@ export function prepareScene(root) {
 }
 
 export function loadGLB(url, onProgress) {
+  if (url.startsWith('assets/characters/')) transient.add(url);
   if (!cache.has(url)) {
     cache.set(url, new Promise((res, rej) => loader.load(url, (g) => { prepareScene(g.scene); res(g); }, onProgress, rej)));
   }
-  return cache.get(url);
+  const pending = cache.get(url);
+  pending.catch(() => { if (cache.get(url) === pending) cache.delete(url); });
+  return pending;
 }
 
 export function loadTexture(url) {

@@ -199,8 +199,9 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 .touch-layout[data-layout="car"] .btn { min-width: var(--touch-car-width); }
 .touch-layout[data-layout="car"] .touch-row:has([data-hold]) { flex-wrap: nowrap; }
 .touch-layout[data-layout="car"] [data-hold] {
-  flex: 0 0 var(--touch-car-width);
-  min-width: 0;
+  /* WebKit needs a width for the buttons to size their control groups. */
+  flex: none;
+  width: var(--touch-car-width);
   padding-inline: 3px;
 }
 @container (max-width: 300px) {

@@ -53,8 +53,8 @@ export class House {
       this.group.add(light);
       return light;
     });
-    this.tvLight.position.copy(this.root.getObjectByName('tv').position).y += .46;
-    this.treeLight.position.copy(this.root.getObjectByName('tree').position).y += .95;
+    this.tvLight.position.copy(room.tvPos).y += .46;
+    this.treeLight.position.copy(room.treePos).y += .95;
   }
 
   setClip(on) {
@@ -137,7 +137,7 @@ export class House {
     if (save.has('cutter')) log('You snipped the phone line on the way in.', 'grey');
     hud(true);
     this.updateObjective();
-    setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nRIGHT-CLICK  STOP');
+    setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nRIGHT-CLICK  STOP   X  LEAVE');
     $('hud-help').style.whiteSpace = 'pre';
     this.weaponHud();
     this.updateHp();
@@ -195,7 +195,7 @@ export class House {
     this.victims = [];
     audio.stopLoop('clock');
     removeEventListener('wheel', this.onWheel);
-    setHud('hud-timer', ''); setHud('hud-help', '');
+    setHud('hud-timer', ''); setHud('hud-help', ''); setHud('hud-prompt', '');
     this.game.timeScale = 1;
     this.game.psx.postMat.uniforms.uRed.value = 0;
     screen('');
@@ -209,6 +209,8 @@ export class House {
     else if (j.targetEscaped) t = `${j.def.first} escaped. Leave.`;
     else t = `Cross off ${fullName(j.def)}`;
     setHud('hud-objective', j.def.address + ' · ' + t);
+    const touch = document.documentElement.classList.contains('touch-input');
+    setHud('hud-prompt', j.killedTarget || j.targetEscaped ? (touch ? 'TAP LEAVE TO GET OUT' : 'PRESS X TO LEAVE  (or click an EXIT)') : '');
     setHud('hud-coal', String(save.data.coal));
   }
   updateHp() { $('hud-hp-fill').style.width = Math.max(0, this.k.hp / this.k.maxHp * 100) + '%'; }
@@ -321,7 +323,7 @@ export class House {
   stop() {
     const k = this.k;
     if (!k || k.dead || this.over) return;
-    k.path = []; k.goal = null; k.target = null; k.useHot = null;
+    k.path = []; k.goal = null; k.target = null; k.useHot = null; k.leaving = false;
   }
   zoom(direction) { if (this.ready) this.camDist = clamp(this.camDist + direction * 0.8, 5, this.camMaxDist); }
   onDown(e) {
@@ -329,7 +331,8 @@ export class House {
     if (e.button === 2) { this.stop(); return; }
     const t = this.pickAt(e.clientX, e.clientY); if (!t) return;
     const k = this.k; const run = this.game.keys.has('ShiftLeft') || this.game.keys.has('ShiftRight');
-    k.target = null; k.useHot = null;
+    k.target = null; k.useHot = null; k.leaving = false;
+    if (t.type === 'hotspot' && t.h.exit && this.confirmLeave) k.leaving = true;
     if (t.type === 'victim' || t.type === 'corpse') { k.target = t.v; k.run = run || t.v.state === 'flee'; this.goTo(k, t.v.floor, t.v.pos, k.run); k.repathT = 0; }
     else if (t.type === 'hotspot') { k.useHot = t.h; this.goTo(k, t.h.floor, t.h.stand, run); }
     else { const p = this.nav[k.floor].nearestPoint(t.p.x, t.p.z); if (p) this.goTo(k, k.floor, p, run); }
@@ -339,14 +342,37 @@ export class House {
     if (!this.ready) return;
     if (e.code === 'KeyQ') this.camYawT += Math.PI / 2;
     if (e.code === 'KeyE') this.camYawT -= Math.PI / 2;
+    if (e.code === 'KeyX') this.leave();
+  }
+  // Head for whichever door is the shortest walk away and go out through it.
+  leave() {
+    const k = this.k, j = this.job;
+    if (!this.ready || !k || k.dead || this.over) return;
+    const length = path => path ? path.reduce((sum, p, i) => i ? sum + p.distanceTo(path[i - 1]) : 0, 0) : Infinity;
+    let exit = null, best = Infinity;
+    for (const h of this.hotspots) {
+      if (!h.exit) continue;
+      const d = length(this.nav[0].path(k.pos, h.stand));
+      if (d < best) { best = d; exit = h; }
+    }
+    if (!exit) return;
+    if (!j.killedTarget && !j.targetEscaped && !this.confirmLeave) {
+      this.confirmLeave = true;
+      log(`${j.def.first} is still breathing. Press LEAVE again to abandon the job.`, 'red');
+      this.later(() => this.confirmLeave = false, 4000);
+      return;
+    }
+    k.target = null; k.useHot = exit; k.leaving = true;
+    this.goTo(k, 0, exit.stand, true);
+    log(`You head for the ${exit.label.split(' - ')[0].toLowerCase()}.`, 'grey');
   }
 
   // ---------------------------------------------------------------- hotspots
   useHotspot(h) {
     const k = this.k, j = this.job;
     if (h.id === 'front' || h.id === 'back') {
-      if (!j.killedTarget && !j.targetEscaped && !this.confirmLeave) {
-        this.confirmLeave = true; log(`${j.def.first} is still breathing. Click the door again to abandon the job.`, 'red');
+      if (!j.killedTarget && !j.targetEscaped && !this.confirmLeave && !k.leaving) {
+        this.confirmLeave = true; log(`${j.def.first} is still breathing. Click the door again (or press LEAVE) to abandon the job.`, 'red');
         this.later(() => this.confirmLeave = false, 4000); return;
       }
       this.over = true;
@@ -754,6 +780,8 @@ export class House {
       const hp = v.actor.boneWorld('Head').add(new THREE.Vector3(0, 0.35, 0));
       this.labels.set(v.key, text, cls, hp, this.camera);
     }
+    const done = this.job.killedTarget || this.job.targetEscaped;
+    for (const h of this.hotspots) if (h.exit) this.labels.set('exit-' + h.id, done ? 'EXIT \u25BC' : 'EXIT', done ? 'exit go' : 'exit', h.p.clone().setY(this.floorY[0] + 2.3), this.camera);
     setHud('hud-coal', String(save.data.coal));
   }
   updateKiller(dt) {

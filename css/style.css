@@ -22,6 +22,10 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 .label.sus { color: #ffd23a; font-size: 20px; font-weight: bold; }
 .label.name { color: #ccc; }
 .label.target { color: #ff5050; }
+.label.exit { color: #9fb8a4; font-size: 14px; letter-spacing: 2px; border: 1px solid #9fb8a466; padding: 1px 6px; background: #0008; }
+.label.exit.go { color: #6dff8a; font-weight: bold; border-color: #6dff8a; animation: exitpulse 1s ease-in-out infinite; }
+@keyframes exitpulse { 50% { opacity: .55; } }
+.touch-leave { color: #6dff8a; }
 
 #bloodflash { position: fixed; inset: 0; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, rgba(120,0,0,0) 30%, rgba(160,0,0,0.85) 100%); transition: opacity 0.4s; }
 #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,0.75) 100%); }

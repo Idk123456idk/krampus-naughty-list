@@ -116,31 +116,45 @@ export class Drive {
     const w = new THREE.Group(); w.add(o); return w;
   }
   // ---- engine smoke from a beaten-up van ------------------------------------------------
+  // Small puffs from under the hood. Each puff has its own size and grows then shrinks over its short life; puffs
+  // ride along with the van so they rise off the hood instead of streaming back over the camera.
   makeSmoke() {
-    const n = 70, pos = new Float32Array(n * 3).fill(-999), geo = new THREE.BufferGeometry();
+    const n = 48, pos = new Float32Array(n * 3).fill(-999), size = new Float32Array(n), geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const points = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x3a3a3e, size: 1.4, transparent: true, opacity: 0.55, depthWrite: false }));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+    const mat = new THREE.PointsMaterial({ color: 0x3a3a3e, size: 1, transparent: true, opacity: 0.45, depthWrite: false });
+    mat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('uniform float size;', 'uniform float size;\nattribute float aSize;').replace('gl_PointSize = size;', 'gl_PointSize = size * aSize;');
+    };
+    const points = new THREE.Points(geo, mat);
     points.frustumCulled = false;
-    return { points, pos, vel: new Float32Array(n * 3), life: new Float32Array(n), n, next: 0, acc: 0 };
+    return { points, pos, size, base: new Float32Array(n), vel: new Float32Array(n * 3), life: new Float32Array(n), max: new Float32Array(n), n, next: 0, acc: 0, t: 0 };
   }
   updateSmoke(dt) {
     const S = this.smoke, dmg = this.damage, car = this.car;
-    S.acc += dt * (dmg > 0.35 ? (dmg - 0.3) * 40 : 0);
-    const f = car.fwd();
+    S.t += dt;
+    // comes and goes: a few puffs, a pause, a cough
+    const gust = Math.max(0, Math.sin(S.t * 2.3) + Math.sin(S.t * 5.1 + 1.7) * 0.6 + rand(-0.3, 0.3));
+    S.acc += dt * (dmg > 0.35 ? (dmg - 0.3) * 18 * gust : 0);
+    const f = car.fwd(), side = rand(-1, 1);
     while (S.acc > 1) {
       S.acc -= 1; const i = S.next++ % S.n;
-      S.pos[i * 3] = car.pos.x + f.x * 1.9 + rand(-0.3, 0.3); S.pos[i * 3 + 1] = car.pos.y + 1.1; S.pos[i * 3 + 2] = car.pos.z + f.z * 1.9 + rand(-0.3, 0.3);
-      S.vel[i * 3] = rand(-0.4, 0.4) - f.x * car.speed * 0.3; S.vel[i * 3 + 1] = rand(1, 2); S.vel[i * 3 + 2] = rand(-0.4, 0.4) - f.z * car.speed * 0.3;
-      S.life[i] = rand(1.2, 2.2);
+      S.pos[i * 3] = car.pos.x + f.x * 1.95 + f.z * side * 0.5; S.pos[i * 3 + 1] = car.pos.y + 1.05 + rand(0, 0.15); S.pos[i * 3 + 2] = car.pos.z + f.z * 1.95 - f.x * side * 0.5;
+      const carry = 0.85;
+      S.vel[i * 3] = f.x * car.speed * carry + rand(-0.5, 0.5); S.vel[i * 3 + 1] = rand(0.8, 2.2); S.vel[i * 3 + 2] = f.z * car.speed * carry + rand(-0.5, 0.5);
+      S.life[i] = S.max[i] = rand(0.5, 1.1);
+      S.base[i] = rand(0.25, 0.8) * (dmg > 0.8 ? 1.3 : 1);
     }
     for (let i = 0; i < S.n; i++) {
-      if (S.life[i] <= 0) continue;
+      if (S.life[i] <= 0) { S.size[i] = 0; continue; }
       S.life[i] -= dt;
-      if (S.life[i] <= 0) { S.pos[i * 3 + 1] = -999; continue; }
+      if (S.life[i] <= 0) { S.pos[i * 3 + 1] = -999; S.size[i] = 0; continue; }
       for (let k = 0; k < 3; k++) S.pos[i * 3 + k] += S.vel[i * 3 + k] * dt;
+      S.size[i] = S.base[i] * Math.sin(Math.PI * (1 - S.life[i] / S.max[i]));
     }
-    S.points.material.color.setHex(dmg >= 1 ? 0x18181a : 0x3a3a3e);
+    S.points.material.color.setHex(dmg > 0.8 ? 0x202022 : 0x3a3a3e);
     S.points.geometry.attributes.position.needsUpdate = true;
+    S.points.geometry.attributes.aSize.needsUpdate = true;
   }
   // ---- minimap ----------------------------------------------------------------------
   makeMinimap() {
@@ -195,26 +209,35 @@ export class Drive {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
   }
   // ---- van damage -------------------------------------------------------------------
-  get damage() { return save.data.carDamage || 0; }
+  // Damage lasts for one job (there and back) and is fixed for free back at the lair. It never slows the van.
+  // Only the police can finish it off: wreck the van while they chase you and you're BUSTED.
+  get damage() { return this.game.job?.carDamage || 0; }
   damageCar(hp, why) {
-    if (hp <= 0) return;
+    const job = this.game.job; if (hp <= 0 || !job || this.done) return;
     const def = CARS.find(c => c.id === save.data.car) || CARS[0];
-    const before = this.damage;
-    save.data.carDamage = Math.min(1, before + hp / def.armor * (save.has('plating') ? 0.5 : 1));
+    const before = this.damage, chased = this.cops.length > 0;
+    job.carDamage = Math.min(chased ? 1 : 0.9, before + hp / def.armor * (save.has('plating') ? 0.5 : 1));
     this.jolt = Math.min(1, (this.jolt || 0) + hp / 30);
     if (before < 0.5 && this.damage >= 0.5) log('Steam pours out from under the hood.', 'red');
-    if (before < 1 && this.damage >= 1) { log('The engine coughs and dies down to a crawl. The van is wrecked.', 'red'); audio.play('synth_error', { vol: 0.5 }); }
+    if (before < 1 && this.damage >= 1) this.busted();
     else if (why && hp > 8) log(why, 'grey');
+  }
+  busted() {
+    if (this.done) return;
+    this.done = true; this.car.speed *= 0.2;
+    audio.play('synth_error'); audio.play('harsh_thud', { vol: 0.9 });
+    log('The van dies in a cloud of steam. Cruisers box you in. BUSTED.', 'blue');
+    setTimeout(() => this.game.finishJob(true), 1400);
   }
   maxSpeed() {
     const def = CARS.find(c => c.id === save.data.car) || CARS[0];
-    if (this.damage >= 1) return 5;
-    return (save.has('chains') ? 26 : 20) * (def.speed || 1) * (1 - 0.45 * this.damage);
+    return (save.has('chains') ? 26 : 20) * (def.speed || 1);
   }
   async enter(dir) {
     if (!this.group) await this.setup();
     const g = this.game, job = g.job;
-    this.dir = dir; this.done = false; this.arrived = false; this.bustT = 0; this.busy = false; this.jolt = 0;
+    this.dir = dir; this.done = false; this.arrived = false; this.busy = false; this.jolt = 0;
+    if (dir === 'to') job.carDamage = 0;
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
     this.scene.add(this.group);
     this.scene.fog = new THREE.Fog(0x0b0e1a, 14, 135); this.scene.background = new THREE.Color(0x0b0e1a);
@@ -249,7 +272,7 @@ export class Drive {
     audio.playMusic('drive', 0.35);
     this.camPos = this.car.pos.clone().add(this.car.fwd().multiplyScalar(-9)).add(new THREE.Vector3(0, 4, 0));
     if (dir === 'to') log(`${fullName(job.def)}. ${job.def.address}. ${job.def.sin}`, 'red');
-    if (this.damage >= 1) log('The van is wrecked. Repair it at the lair before the next job - it barely crawls.', 'red');
+
     // walked here? then you come out of the house on foot and have to get back to the van
     if (dir === 'home' && job.parked.foot) {
       audio.stopLoop('engine');
@@ -269,16 +292,11 @@ export class Drive {
     for (let i = 0; i < want && this.cops.length < cap; i++) {
       const car = new Car(await this.loadCar('Car5_Police'));
       if (this.game.mode !== this || this.done) return;
-      let spot = null;
-      if (first && i === 0) {
-        // the first cruiser is already behind you, on the road
-        const back = this.car.fwd().multiplyScalar(-38).add(this.car.pos);
-        spot = this.nearestRoad(back.x, back.z, 40);
-      }
-      if (!spot) {
-        const far = this.roadGrid.all.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 110 && d < 230; });
-        spot = far.length ? pick(far) : pick(this.roadGrid.all);
-      }
+      // cruisers come in from a distance, the first one preferably from behind you
+      const f = this.car.fwd(), taken = this.cops.map(c => c.car.pos);
+      const far = this.roadGrid.all.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 140 && d < 260 && taken.every(t => Math.hypot(t.x - b.x, t.z - b.z) > 40); });
+      const behind = far.filter(b => (b.x - me.x) * f.x + (b.z - me.z) * f.z < 0);
+      const spot = first && i === 0 && behind.length ? pick(behind) : far.length ? pick(far) : pick(this.roadGrid.all);
       car.pos.set(spot.x, this.surface(spot.x, spot.z), spot.z);
       car.heading = Math.atan2(me.x - spot.x, me.z - spot.z);
       car.sync(); this.group.add(car.obj);
@@ -556,18 +574,15 @@ export class Drive {
     if (this.foot || this.choosing || this.done) this.physics(car, dt, 0, 0, true, maxSpeed); // empty van skids to a stop
     else this.physics(car, dt, thr, st, g.isKeyDown('Space'), maxSpeed);
     const me = this.foot ? this.foot.pos : car.pos;
-    const meVel = this.foot ? new THREE.Vector3() : car.fwd().multiplyScalar(car.speed);
+
     // police AI
     if (this.cops.length && !this.done) {
-      this.updateCops(dt, me, meVel);
+      // the cruisers go for the van: wrecking it is how they bust you
+      this.updateCops(dt, car.pos, car.fwd().multiplyScalar(car.speed));
       if ((this.copWaveT -= dt) <= 0) this.copsWave();
       let nearest = Infinity;
-      for (const c of this.cops) nearest = Math.min(nearest, Math.hypot(c.car.pos.x - me.x, c.car.pos.z - me.z));
-      // busted when a cruiser is on top of you and you can't get away
-      const stuck = this.foot || Math.abs(car.speed) < 4 || this.damage >= 1;
-      if (nearest < 7 && stuck) this.bustT += dt; else this.bustT = Math.max(0, this.bustT - dt * 0.6);
-      setHud('hud-timer', this.bustT > 0.1 ? `BUSTED ${Math.round(this.bustT / 2.5 * 100)}%` : `COPS ${this.cops.length} · ${Math.round(nearest)}m`);
-      if (this.bustT > 2.5) { this.done = true; audio.play('synth_error'); log('BUSTED.', 'blue'); setTimeout(() => g.finishJob(true), 800); }
+      for (const c of this.cops) nearest = Math.min(nearest, Math.hypot(c.car.pos.x - car.pos.x, c.car.pos.z - car.pos.z));
+      setHud('hud-timer', `COPS ${this.cops.length} · ${Math.round(nearest)}m`);
     }
     this.carContacts();
     // camera
@@ -596,7 +611,7 @@ export class Drive {
     this.beacon.intensity = 60 + Math.sin(performance.now() / 200) * 40;
     this.snow.update(dt, this.camera.position);
     // sound + hud
-    if (!this.foot) audio.loop('engine', 'Car_Engine_Loop', 0.35 + Math.abs(car.speed) / 20 * 0.3, (0.7 + Math.abs(car.speed) / 20 * 1.1) * (this.damage >= 1 ? 0.6 : 1));
+    if (!this.foot) audio.loop('engine', 'Car_Engine_Loop', 0.35 + Math.abs(car.speed) / 20 * 0.3, 0.7 + Math.abs(car.speed) / 20 * 1.1);
     setHud('hud-speed', this.foot ? 'ON FOOT' : `${Math.round(Math.abs(car.speed) * 3.6)} KM/H`);
     const hp = 1 - this.damage, bar = $('hud-van');
     bar.querySelector('.fill').style.width = Math.round(hp * 100) + '%';

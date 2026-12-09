@@ -138,7 +138,7 @@ export const TOOLS = [
   { id: 'lockpicks', name: 'Lockpick Set', price: 600, desc: 'Pick the back door instead of kicking the front in. You still have to work the pins. Required for Very Naughty targets.' },
   { id: 'cutter', name: 'Wire Cutters', price: 700, desc: 'Cut the phone line on entry. Victims can\'t call the police (escapees still can).' },
   { id: 'chains', name: 'Snow Chains', price: 600, desc: 'Your van drives 30% faster.' },
-  { id: 'plating', name: 'Plow Plating', price: 1400, desc: 'Steel plates bolted to the van. Crashes and police rams do half the damage.' },
+  { id: 'plating', name: 'Plow Plating', price: 1400, desc: 'Steel plates bolted to the van. Crashes and police rams do half the damage, so it takes twice as long to wreck.' },
   { id: 'sack', name: 'Bigger Sack', price: 1800, desc: '+25% bounty from every job.' },
 ];
 
@@ -177,7 +177,7 @@ export const SKINS = [
 export const CARS = [
   { id: 'Car4', name: 'Krampus Van', price: 0, armor: 120, desc: 'Slow, heavy, takes a beating.' },
   { id: 'Car6', name: 'The Burnout', price: 1300, armor: 80, speed: 1.12, desc: 'Fast and flimsy.' },
-  { id: 'Car2', name: 'Unmarked Sedan', price: 2200, armor: 100, speed: 1.06, desc: 'Cops look twice before they ram it.' },
+  { id: 'Car2', name: 'Unmarked Sedan', price: 2200, armor: 100, speed: 1.06, desc: 'Quick and quiet. Average under a beating.' },
   { id: 'Car7', name: '1920s Hearse', price: 3000, armor: 170, speed: 0.95, desc: 'Built like a coffin. Shrugs off rams.' },
 ];
 

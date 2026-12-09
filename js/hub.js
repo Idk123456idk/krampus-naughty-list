@@ -108,7 +108,7 @@ export class Hub {
     el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { audio.play('page_turn', { vol: 0.6 }); this.tab = b.dataset.tab; this.render(); });
     const R = el.querySelector('#hub-right');
     if (this.tab === 'list') this.renderList(R);
-    if (this.tab === 'armory') this.renderShop(R, 'ARMORY', 'Tools of the trade. Bigger blades, bigger bounties.', WEAPONS, 'weapons', 'weapon', w => `DMG ${w.dmg} · SPEED ${(1 / w.rate).toFixed(1)} · REACH ${w.reach}m${w.decap ? ' · DECAPITATES' : ''}${w.gun ? ' · LOUD' : ''}`);
+    if (this.tab === 'armory') this.renderShop(R, 'ARMORY', 'Tools of the trade. Bigger blades, bigger bounties.', WEAPONS, 'weapons', 'weapon', w => `DMG ${w.dmg} · SPEED ${(1 / w.rate).toFixed(1)} · REACH ${w.reach}m · GORE ${'&#9679;'.repeat(Math.round((w.gore || 1) * 2))}${w.trait ? `<div class="trait">${esc(w.trait)}</div>` : ''}`);
     if (this.tab === 'tools') this.renderTools(R);
     if (this.tab === 'skins') this.renderShop(R, 'SKINS', 'Wear a different face for the job.', SKINS, 'skins', 'skin', () => '');
     if (this.tab === 'vans') this.renderShop(R, 'VANS', 'Something to haul the sack in.', CARS, 'cars', 'car', () => '');

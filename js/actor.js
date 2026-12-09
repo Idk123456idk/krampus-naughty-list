@@ -7,6 +7,7 @@ const ORDER = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulde
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
+const BLOODY = new THREE.Color(0.32, 0.015, 0.02);
 
 function rot(x = 0, y = 0, z = 0) {
   const q = new THREE.Quaternion();
@@ -20,6 +21,26 @@ export class Actor {
   static async create(modelName, height = 1.75) {
     const g = await loadGLB(`assets/characters/${modelName}.glb`);
     return new Actor(g, height, modelName);
+  }
+  // A severed piece of a character: a second copy of the model where everything except `bone`'s
+  // subtree is collapsed to nothing. Returned centred on the piece, ready to be thrown around.
+  static async severed(modelName, height, bone) {
+    const a = await Actor.create(modelName, height);
+    const b = a.bones[bone], hips = a.bones.Hips;
+    if (!b || !hips || b === hips) { a.dispose(); return null; }
+    hips.scale.setScalar(0.001);
+    let s = 1; for (let p = b.parent; p && p !== hips; p = p.parent) s *= p.scale.x;
+    b.scale.setScalar(1000 / s);
+    a.root.updateMatrixWorld(true);
+    const pts = []; b.traverse(o => { if (o.isBone) pts.push(o.getWorldPosition(new THREE.Vector3())); });
+    const center = pts.reduce((acc, p) => acc.add(p), new THREE.Vector3()).divideScalar(pts.length);
+    const far = pts.reduce((acc, p) => Math.max(acc, p.distanceTo(center)), 0);
+    a.inner.position.sub(center);
+    const yaw = Math.random() * Math.PI * 2;
+    const vertical = !/Arm|Hand|Shoulder/.test(bone); // T-pose: arms lie flat already, legs/head/torso stand up
+    const rest = new THREE.Euler(vertical ? (bone.startsWith('Spine') || Math.random() < 0.5 ? -Math.PI / 2 : Math.PI / 2) : 0, yaw, 0, 'YXZ');
+    const radius = bone === 'Head' ? 0.1 : bone.startsWith('Spine') ? 0.13 : Math.min(0.09, Math.max(0.05, far * 0.25));
+    return { actor: a, root: a.root, radius, rest };
   }
   constructor(gltf, height, modelName) {
     this.modelName = modelName;
@@ -174,25 +195,68 @@ export class Actor {
         break;
       }
       case 'attack': {
-        // opts.k: 0..1 swing progress, opts.kind: stab|blunt|chop|slash|saw|gun
+        // opts.k: 0..1 swing progress, opts.anim: stab|thrust|overhead|heavy|sweep|slash|saw|gun (falls back on opts.kind)
         const k = opts.k || 0, kind = opts.kind || 'blunt';
-        if (kind === 'gun') {
-          r.RightArm = rot(-1.45, 0, 0.1); r.LeftArm = rot(-1.35, 0, -0.45); r.LeftForeArm = rot(-0.4);
-          r.Spine = rot(-0.15 * Math.max(0, 1 - Math.abs(k - 0.5) * 6));
-        } else if (kind === 'stab') {
+        const anim = opts.anim || (kind === 'gun' || kind === 'stab' || kind === 'saw' ? kind : 'overhead');
+        if (anim === 'gun') {
+          const kick = Math.max(0, 1 - Math.abs(k - 0.32) * 5);
+          r.RightArm = rot(-1.45 - 0.5 * kick, 0, 0.1); r.LeftArm = rot(-1.35 - 0.4 * kick, 0, -0.45); r.LeftForeArm = rot(-0.4);
+          r.Spine = rot(-0.25 * kick); r.Head = rot(-0.15 * kick);
+        } else if (anim === 'stab') {
           const wind = k < 0.4 ? k / 0.4 : 1 - (k - 0.4) / 0.6;
           const thrust = k < 0.4 ? 0 : Math.sin((k - 0.4) / 0.6 * Math.PI);
           r.RightArm = rot(-0.4 - 1.0 * thrust + 0.4 * wind, 0, -0.1); r.RightForeArm = rot(-1.6 * wind - 0.2);
           r.Spine = rot(0.25 * thrust, -0.3 * wind + 0.25 * thrust);
           r.LeftArm = rot(-0.8 * thrust, 0, 0.2);
+        } else if (anim === 'thrust') {
+          // two-handed lunge: pull back, then drive the point forward with the whole body
+          const wind = k < 0.45 ? k / 0.45 : Math.max(0, 1 - (k - 0.45) / 0.12);
+          const lunge = k < 0.45 ? 0 : Math.sin(Math.min(1, (k - 0.45) / 0.55) * Math.PI);
+          r.RightArm = rot(-1.0 - 0.45 * lunge + 0.35 * wind, -0.15, -0.1); r.RightForeArm = rot(-1.3 * wind - 0.15);
+          r.LeftArm = rot(-1.25 - 0.3 * lunge, 0.35, -0.2); r.LeftForeArm = rot(-0.7 + 0.4 * lunge);
+          r.Spine = rot(0.4 * lunge - 0.15 * wind, -0.45 * wind + 0.15 * lunge);
+          r.LeftUpLeg = rot(-0.6 * lunge); r.LeftLeg = rot(0.5 * lunge); r.RightUpLeg = rot(0.45 * lunge);
+          bodyZ = 0.3 * lunge - 0.08 * wind; bodyY = -0.06 * lunge;
+          break;
+        } else if (anim === 'sweep') {
+          // wide horizontal swing, right to left, both hands on the haft
+          const a = k < 0.5 ? -1.4 * (k / 0.5) : k < 0.68 ? -1.4 + 2.7 * ((k - 0.5) / 0.18) : 1.3 * (1 - (k - 0.68) / 0.32);
+          r.RightArm = rot(-1.35, a, -0.1); r.RightForeArm = rot(-0.35);
+          r.LeftArm = rot(-1.2, a * 0.85, 0.15); r.LeftForeArm = rot(-0.9);
+          r.Spine = rot(0.15, a * 0.5); r.Spine1 = rot(0, a * 0.25); r.Head = rot(0, -a * 0.4);
+          r.LeftUpLeg = rot(-0.35); r.RightUpLeg = rot(0.3); r.LeftLeg = rot(0.35);
+          bodyY = -0.05 * Math.abs(a) / 1.4;
+          break;
+        } else if (anim === 'slash') {
+          // fast diagonal cut from high right to low left
+          const wind = k < 0.35 ? k / 0.35 : Math.max(0, 1 - (k - 0.35) / 0.14);
+          const cut = k < 0.35 ? 0 : Math.min(1, (k - 0.35) / 0.14);
+          r.RightArm = rot(-2.5 * wind - 1.1 * cut, -0.9 * wind + 0.95 * cut, -0.4 * wind); r.RightForeArm = rot(-0.6 * wind - 0.1);
+          r.Spine = rot(-0.15 * wind + 0.35 * cut, -0.5 * wind + 0.5 * cut); r.Head = rot(0.15 * cut);
+          r.LeftArm = rot(-0.3, 0, 0.45);
+        } else if (anim === 'heavy') {
+          // two-handed overhead: long, slow wind-up, then the whole body comes down with it
+          const up = k < 0.6 ? Math.sin(k / 0.6 * Math.PI / 2) : Math.max(0, 1 - (k - 0.6) / 0.12);
+          const down = k < 0.6 ? 0 : Math.min(1, (k - 0.6) / 0.12);
+          r.RightArm = rot(-3.0 * up - 0.75 * down, 0.1, -0.1 * up); r.LeftArm = rot(-3.0 * up - 0.75 * down, -0.15, 0.1 * up);
+          r.RightForeArm = rot(-0.55 * up - 0.1); r.LeftForeArm = rot(-0.55 * up - 0.3);
+          r.Spine = rot(-0.4 * up + 0.75 * down); r.Spine1 = rot(0.2 * down); r.Head = rot(0.25 * down - 0.2 * up);
+          r.LeftUpLeg = rot(-0.4, 0, 0.15); r.RightUpLeg = rot(0.25, 0, -0.15); r.LeftLeg = rot(0.4 + 0.3 * down); r.RightLeg = rot(0.3 * down);
+          bodyY = -0.14 * down;
+          break;
+        } else if (anim === 'saw') {
+          // arm forward, forearm working the blade back and forth
+          const saw = Math.sin(t * 26);
+          r.RightArm = rot(-1.2 + 0.15 * saw, 0.1 * saw, -0.1); r.RightForeArm = rot(-0.8 + 0.55 * saw);
+          r.LeftArm = rot(-1.0, 0.4, -0.2); r.LeftForeArm = rot(-1.2);
+          r.Spine = rot(0.35 + 0.05 * saw, 0.1 * saw); r.Head = rot(0.2);
         } else {
-          // overhead chop / blunt / slash
+          // one-handed overhead chop / bludgeon
           const up = k < 0.45 ? k / 0.45 : Math.max(0, 1 - (k - 0.45) / 0.18);
           const down = k < 0.45 ? 0 : Math.min(1, (k - 0.45) / 0.18);
           r.RightArm = rot(-2.9 * up - 0.5 * down, 0, -0.15 * up); r.RightForeArm = rot(-0.7 * up - 0.1);
           r.Spine = rot(-0.25 * up + 0.45 * down, 0.35 * up - 0.2 * down);
           r.LeftArm = rot(-0.6 * down, 0, 0.3); r.Head = rot(0.2 * down);
-          if (kind === 'saw') r.RightForeArm = rot(-1.0 + 0.5 * Math.sin(t * 30));
         }
         r.LeftUpLeg = rot(-0.25); r.RightUpLeg = rot(0.2); r.LeftLeg = rot(0.3);
         break;
@@ -244,8 +308,24 @@ export class Actor {
       const s = w.len / size.y; m.scale.setScalar(s);
       m.position.set(-(box.min.x + size.x / 2) * s, -box.min.y * s - w.len * w.grip, -(box.min.z + size.z / 2) * s);
     }
+    // own material copies so this weapon can get bloodier without staining the shop model
+    m.traverse(o => {
+      if (!o.isMesh) return;
+      const own = (src) => { const c = src.clone(); c.onBeforeCompile = src.onBeforeCompile; c.customProgramCacheKey = src.customProgramCacheKey; c.userData.base = src.color.clone(); return c; };
+      o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
+    });
     this.root.add(holder);
-    this.weapon = { obj: holder, def: w };
+    this.weapon = { obj: holder, def: w, blood: 0 };
+  }
+  // 0..1: how much of the weapon is caked in blood
+  bloodyWeapon(amount) {
+    if (!this.weapon) return;
+    this.weapon.blood = Math.min(1, amount);
+    const k = this.weapon.blood * 0.8;
+    this.weapon.obj.traverse(o => {
+      if (!o.isMesh) return;
+      for (const m of [].concat(o.material)) if (m.userData.base) m.color.copy(m.userData.base).lerp(BLOODY, k);
+    });
   }
   updateWeapon(state, opts) {
     const hand = this.bones.RightHand, fore = this.bones.RightForeArm; if (!hand || !fore) return;
@@ -259,7 +339,7 @@ export class Actor {
     const ldir = dir.applyQuaternion(rq);
     // weapon axis = forearm direction tilted forward 80deg around body right axis (stab/gun: straight)
     const def = this.weapon.def;
-    const tilt = def.gun ? 0 : def.kind === 'stab' ? 0.35 : 1.4;
+    const tilt = def.gun ? 0 : def.anim === 'thrust' ? 0.15 : def.kind === 'stab' ? 0.35 : def.anim === 'saw' ? 1.0 : 1.4;
     const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(this.body.quaternion);
     const axis = ldir.clone().applyAxisAngle(right, tilt).normalize();
     if (def.gun) axis.copy(ldir);

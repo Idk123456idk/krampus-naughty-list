@@ -290,7 +290,7 @@ export class Actor {
 
   // ---- weapons --------------------------------------------------------------
   async setWeapon(w) {
-    if (this.weapon) { this.root.remove(this.weapon.obj); this.weapon = null; }
+    this.dropWeapon();
     if (!w) return;
     const g = await loadGLB(`assets/weapons/${w.file}.glb`);
     const m = g.scene.clone(true);
@@ -351,7 +351,15 @@ export class Actor {
     const w = this.weapon.def;
     return this.weapon.obj.localToWorld(out.set(0, w.len * (1 - w.grip) * 0.8, 0));
   }
+  // the weapon's materials are this actor's own copies (see setWeapon), so free them with it
+  dropWeapon() {
+    if (!this.weapon) return;
+    this.root.remove(this.weapon.obj);
+    this.weapon.obj.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) if (m.userData.base) m.dispose(); });
+    this.weapon = null;
+  }
   dispose() {
+    this.dropWeapon();
     this.root.removeFromParent();
     const skeletons = new Set();
     this.root.traverse(node => { if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton); });

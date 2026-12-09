@@ -58,6 +58,7 @@ export class House {
   }
 
   setClip(on) {
+    if (!this.shell) return;
     this.shell.traverse(o => {
       if (!o.isMesh) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {

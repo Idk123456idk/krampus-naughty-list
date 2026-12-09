@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { rand, randi, pick, clamp, lerp, angleLerp } from './assets.js';
 import { Actor } from './actor.js';
 import { furnishHouse } from './interior.js';
+import { Ragdoll } from './ragdoll.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
 import { Gore, addShake, applyShake, bloodFlash } from './fx.js';
@@ -292,6 +293,7 @@ export class House {
       const lying = v.state === 'dead' || v.act === 'sleep' || v.act === 'bath';
       const c = v.pos.clone(); c.y = this.floorY[v.floor] + (lying ? (v.poi.lift || 0.1) + 0.2 : 1.0);
       if (lying && v.state !== 'dead') c.y = v.actor.root.position.y + (v.poi.lift || 0.4);
+      if (v.ragdoll) c.copy(v.ragdoll.hips);
       const d = R.distanceSqToPoint(c);
       const r = lying ? 0.95 : 0.6;
       if (d < r * r && d < bd) { bd = d; best = v; }
@@ -524,6 +526,7 @@ export class House {
     this.blood.burst(hitPos, 70 * gore, 3.2, dir, fy);
     this.gore.splash(hitPos, dir, 0.3 * gore);
     if (v.overkill < 5) { v.overkill++; this.job.overkill++; }
+    v.ragdoll?.impulse(hitPos, dir, 2.2 + gore * 1.2);
     const torsoGone = v.lost?.includes('Spine1');
     const limbs = (torsoGone ? ['LeftLeg', 'RightLeg'] : ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head']).filter(l => !v.lost?.includes(l));
     const r = Math.random();
@@ -611,7 +614,32 @@ export class House {
     this.blood.spray(waist, 3, 90, fy, () => new THREE.Vector3(rand(-1, 1), 1, rand(-1, 1)), 2.6);
     audio.play('crunch_splat_2', { vol: 1, rate: 0.7 }); audio.play('squelching_4', { vol: 1, rate: 0.6 });
   }
-  knockback(v, dir, dist) { const l = Math.hypot(dir.x, dir.z) || 1; v.kb = { x: dir.x / l, z: dir.z / l, left: dist }; }
+  knockback(v, dir, dist) {
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    if (v.ragdoll) { v.ragdoll.push(new THREE.Vector3(dir.x / l, 0.25, dir.z / l), dist * 3); return; }
+    v.kb = { x: dir.x / l, z: dir.z / l, left: dist };
+  }
+  // Let a body go limp: from here on physics, not animation, decides where it ends up.
+  ragdoll(a, dir, speed) {
+    try {
+      a.ragdoll = new Ragdoll(a.actor, { map: this.gore.map, floorY: this.floorY[a.floor], onImpact: (p, n, s) => this.bodyImpact(p, n, s) });
+      for (const bone of a.lost || []) a.ragdoll.lose(bone);
+      if (dir && speed) {
+        a.ragdoll.push(new THREE.Vector3(dir.x, 0, dir.z), speed * 0.35);
+        a.ragdoll.impulse(a.actor.boneWorld('Spine2'), dir, speed);
+      }
+    } catch (e) { console.warn('ragdoll', e); a.ragdoll = null; }
+  }
+  bodyImpact(p, n, speed) {
+    if (speed < 1.1) return;
+    audio.play(speed > 3.2 ? 'harsh_thud' : 'clothing_thud', { vol: Math.min(0.7, 0.15 + speed * 0.08), rate: rand(0.8, 1.2) });
+    if (speed > 2) {
+      this.gore.decals.splat(p, n, Math.min(0.42, 0.1 + speed * 0.05), n.clone().negate());
+      this.blood.burst(p, Math.min(30, speed * 5), 1.2, n, this.floorY[0]);
+      if (n.y < 0.5 && Math.random() < 0.5) this.gore.decals.drip(p, n, rand(0.3, 0.8));
+    }
+    if (speed > 4) addShake(0.15);
+  }
   applyKnockback(v, dt) {
     const kb = v.kb, grid = this.nav[v.floor], step = Math.min(kb.left, dt * 7);
     const nx = v.pos.x + kb.x * step, nz = v.pos.z + kb.z * step;
@@ -653,6 +681,7 @@ export class House {
     else v.act = 'stand';
     const fy = this.floorY[v.floor], gore = w?.gore || 1, n = v.p.first;
     const dir = info.dir || new THREE.Vector3(-Math.sin(v.yaw), 0.3, -Math.cos(v.yaw)).normalize();
+    this.ragdoll(v, dir, wasAsleep ? 0.6 : 2.2 + (w?.knock || 0) * 2.5 + (w?.gun ? 3 : 0) + (info.crit ? 1.5 : 0));
     let text;
     if (!w) text = pick(BLEED_TEXT);
     else {
@@ -733,6 +762,7 @@ export class House {
     audio.play('growl', { vol: 0.35, rate: rand(1.1, 1.4), dur: 0.7 });
     if (k.hp <= 0) {
       k.dead = true; k.state = 'dead'; k.deadT = 0; this.over = true;
+      this.ragdoll(k, from ? k.pos.clone().sub(from).setY(0.3).normalize() : null, 2.5);
       log('Krampus goes down in a heap of fur and chains.', 'red');
       audio.play('growl', { vol: 0.9, rate: 0.7 });
       this.game.killerDied();
@@ -786,6 +816,7 @@ export class House {
   }
   updateKiller(dt) {
     const k = this.k, w = k.weapon;
+    if (k.dead && k.ragdoll) { k.deadT += dt; k.ragdoll.update(dt); if (k.actor.weapon) k.actor.updateWeapon('dead', {}); return; }
     if (k.dead) { k.deadT += dt; k.actor.animate(dt, 'dead', { deadT: k.deadT, faceDown: true, splay: 1.2 }); this.place(k); return; }
     if (k.reloadT > 0 && (k.reloadT -= dt) <= 0) { k.shells = w.shells; audio.play('weapon_equip', { vol: 0.7, rate: 0.8 }); this.weaponHud(); }
     if (k.comboT > 0 && (k.comboT -= dt) <= 0) { k.combo = 0; this.weaponHud(); }
@@ -848,6 +879,13 @@ export class House {
     if (v.kb && !v.deadInBed) this.applyKnockback(v, dt);
     if (v.state === 'dead') {
       v.deadT += dt;
+      if (v.ragdoll) {
+        for (const bone of v.lost || []) v.ragdoll.lose(bone);
+        v.ragdoll.update(dt);
+        v.pos.x = v.ragdoll.hips.x; v.pos.z = v.ragdoll.hips.z;
+        if (v.actor.weapon) v.actor.updateWeapon('dead', {});
+        return;
+      }
       if (v.deadInBed) { v.actor.animate(dt, v.poi.act, { lift: v.poi.lift }); v.actor.root.position.set(v.poi.p.x, fy, v.poi.p.z); v.actor.root.rotation.y = v.poi.yaw; }
       else { v.actor.animate(dt, 'dead', { deadT: v.deadT, faceDown: v.faceDown, splay: v.splay, twist: v.twist }); this.place(v); }
       return;

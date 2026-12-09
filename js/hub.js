@@ -100,7 +100,6 @@ export class Hub {
             <div>Jobs done: ${d.jobs}</div>
             <div>Weapon: ${esc(WEAPONS.find(w => w.id === d.weapon).name)} (${this.power()} dmg)</div>
             <div class="lv-row">${UPGRADES.map(u => `<span title="${esc(u.name)}">${u.name.slice(0, 3).toUpperCase()} ${lv[u.id]}</span>`).join(' · ')}</div>
-            ${d.carDamage > 0.01 ? `<div style="color:#c66">Van damage: ${Math.round(d.carDamage * 100)}%</div>` : ''}
           </div>
           <div>
             <div class="hub-tabs">${tabs.map(([k, n]) => `<button class="btn ${this.tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
@@ -156,7 +155,7 @@ export class Hub {
     }).join('');
     R.querySelectorAll('[data-buy]').forEach(b => b.onclick = async () => {
       const it = items.find(x => x.id === b.dataset.buy); if (d.coal < it.price) return;
-      d.coal -= it.price; d[ownKey].push(it.id); d[eqKey] = it.id; if (ownKey === 'cars') d.carDamage = 0; save.write();
+      d.coal -= it.price; d[ownKey].push(it.id); d[eqKey] = it.id; save.write();
       audio.play('coins_gather_medium', { vol: 0.8 }); audio.play(ownKey === 'weapons' ? 'weapon_upgrade' : 'select_2', { vol: 0.8 });
       await this.setKiller(); this.render();
     });
@@ -179,18 +178,8 @@ export class Hub {
     });
   }
   renderVans(R) {
-    this.renderShop(R, 'VANS', 'Something to haul the sack in. Damage stays on the van until you pay for repairs.', CARS, 'cars', 'car', c => `ARMOR ${c.armor} · SPEED x${(c.speed || 1).toFixed(2)}`);
-    const d = save.data;
-    if (d.carDamage > 0.01) {
-      const cost = this.repairCost();
-      const div = document.createElement('div'); div.className = 'shop-item';
-      div.innerHTML = `<div><div class="nm">Repair the van</div><div class="desc">Dents, glass and a radiator full of snow. ${Math.round(d.carDamage * 100)}% damaged: slower and closer to dying on the road.</div></div>
-        <div class="act"><span class="price">${cost}</span><button class="btn" id="repair" ${d.coal >= cost ? '' : 'disabled'}>REPAIR</button></div>`;
-      R.insertBefore(div, R.children[2] || null);
-      div.querySelector('#repair').onclick = () => { if (d.coal < cost) return; d.coal -= cost; d.carDamage = 0; save.write(); audio.play('coins_gather_medium'); audio.play('metal_clang', { vol: 0.5 }); this.render(); };
-    }
+    this.renderShop(R, 'VANS', 'Something to haul the sack in. Armor is how many police rams it takes; repairs at the lair are free.', CARS, 'cars', 'car', c => `ARMOR ${c.armor} · SPEED x${(c.speed || 1).toFixed(2)}`);
   }
-  repairCost() { return Math.max(5, Math.round(save.data.carDamage * 220)); }
   renderTools(R) {
     const d = save.data;
     R.innerHTML = `<h2>GEAR</h2><div class="sub">Tricks of the trade. Some targets can't be reached without them.</div>` + TOOLS.map(t => {

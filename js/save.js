@@ -12,7 +12,6 @@ const DEFAULT = () => ({
   skin: 'Character_Monster_04',
   cars: ['Car4'],
   car: 'Car4',
-  carDamage: 0,     // 0 = fresh, 1 = wrecked; carried between jobs until repaired
   kills: 0,
   copKills: 0,
   jobs: 0,

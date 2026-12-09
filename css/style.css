@@ -312,3 +312,22 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
   .entry .right { max-width: 84px; }
   .entry .btn { padding: 5px 9px; font-size: 14px; }
 }
+
+/* lockpicking minigame */
+.lockpick { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 26px; pointer-events: auto; user-select: none; touch-action: none; }
+.lockpick .q { font-size: 20px; letter-spacing: 3px; color: #e33; }
+.lockpick canvas { width: 240px; height: 240px; cursor: pointer; }
+.lp-bar { width: 240px; height: 8px; background: #1b1416; border: 1px solid #3a2a2c; }
+.lp-fill { height: 100%; width: 0; background: #b01818; transition: width .1s linear; }
+.lp-msg { min-height: 20px; color: #bbb; font-size: 14px; }
+.lp-msg.good { color: #ffd84a; } .lp-msg.bad { color: #ff4040; } .lp-msg.warn { color: #fff; }
+.lp-help { color: #666; font-size: 12px; letter-spacing: 1px; }
+.hub-stats .lv-row { font-size: 12px; color: #aaa; letter-spacing: 1px; }
+.pips { color: #e33; font-size: 13px; letter-spacing: 2px; margin-left: 6px; }
+/* van damage + minimap while driving */
+#hud-van { position: absolute; left: 50%; bottom: 34px; transform: translateX(-50%); width: 180px; height: 7px; background: #1b1416; border: 1px solid #3a2a2c; display: none; }
+#hud-van .fill { height: 100%; width: 100%; background: #c8c8c8; }
+#hud-van .lbl { position: absolute; left: 0; right: 0; top: -16px; text-align: center; font-size: 11px; letter-spacing: 2px; color: #999; }
+#minimap { position: absolute; right: 14px; bottom: 54px; width: 190px; height: 190px; border: 1px solid #3a2a2c; background: rgba(0,0,0,.55); display: none; border-radius: 50%; image-rendering: pixelated; }
+.touch-input #minimap { top: 52px; bottom: auto; right: 10px; width: 140px; height: 140px; }
+.touch-input #hud-van { bottom: auto; top: 50px; width: 140px; }

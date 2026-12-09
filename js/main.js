@@ -47,7 +47,7 @@ class Game {
       job.address = village.houses[job.house].name;
     }
     save.write();
-    prog(0.65, 'Waking Frostmill Hollow...');
+    prog(0.65, 'Waking Frostmill County...');
     this.hub = new Hub(this); this.drive = new Drive(this); this.house = new House(this);
     await this.hub.build();
     prog(1, '');
@@ -129,15 +129,15 @@ class Game {
     const extraKills = j.kills.filter(k => !k.target && !k.cop);
     if (extraKills.length) { const v = extraKills.length * Math.round(def.bounty * 0.3); rows.push([`Naughty household (${extraKills.length})`, v]); total += v; }
     const cops = j.kills.filter(k => k.cop).length;
-    if (cops) { rows.push([`Pigs in blankets (${cops} police)`, cops * 120]); total += cops * 120; }
-    if (j.killedTarget && !j.spotted) { const v = Math.round(def.bounty * 0.5); rows.push(['Silent Night (never seen)', v]); total += v; }
-    if (j.overkill) { rows.push([`Overkill (${j.overkill} mutilations)`, j.overkill * 6]); total += j.overkill * 6; }
-    if (j.card) { rows.push(['Calling card (coal in the stocking)', 40]); total += 40; }
-    if (j.escaped.length) { const v = -j.escaped.length * 60; rows.push([`Witnesses escaped (${j.escaped.length})`, v]); total += v; }
+    if (cops) { rows.push([`Pigs in blankets (${cops} police)`, cops * 35]); total += cops * 35; }
+    if (j.killedTarget && !j.spotted) { const v = Math.round(def.bounty * 0.4); rows.push(['Silent Night (never seen)', v]); total += v; }
+    if (j.overkill) { const v = Math.min(30, j.overkill * 2); rows.push([`Overkill (${j.overkill} mutilations)`, v]); total += v; }
+    if (j.card) { rows.push(['Calling card (coal in the stocking)', 15]); total += 15; }
+    if (j.escaped.length) { const v = -j.escaped.length * 20; rows.push([`Witnesses escaped (${j.escaped.length})`, v]); total += v; }
     if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
     if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - bounty seized', 0], ['Bail', -loss]); total = -loss; }
     total = Math.max(-d.coal, total);
-    d.coal += total; d.jobs++; d.kills += j.kills.length;
+    d.coal += total; d.jobs++; d.kills += j.kills.length; d.copKills = (d.copKills || 0) + cops;
     if (j.killedTarget && !busted) { def.done = true; d.crossed.push(fullName(def)); } else if (!busted && !j.killedTarget) { def.failed = j.targetEscaped || false; }
     save.write();
     if (total > 0) audio.play('coins_gather_medium');

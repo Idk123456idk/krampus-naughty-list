@@ -4,7 +4,7 @@ import { loadGLB, loadTexture, pick, rand, cloneScene } from './assets.js';
 import { Actor } from './actor.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
-import { WEAPONS, TOOLS, SKINS, CARS, TIERS } from './data.js';
+import { WEAPONS, TOOLS, SKINS, CARS, TIERS, UPGRADES, UPGRADE_COST, MAX_LEVEL, perks, weaponDamage } from './data.js';
 import { makeList, portrait, fullName } from './list.js';
 import { screen, hud, esc, log } from './ui.js';
 
@@ -79,16 +79,18 @@ export class Hub {
     }
   }
   // ---- UI --------------------------------------------------------------------
-  power() { return WEAPONS.find(w => w.id === save.data.weapon).dmg; }
+  power() { return weaponDamage(WEAPONS.find(w => w.id === save.data.weapon), save.data.upgrades); }
   canHunt(j) {
     const r = TIERS[j.tier].req; if (!r) return true;
     if (r.tool) return save.has(r.tool);
-    if (r.power) return WEAPONS.some(w => save.data.weapons.includes(w.id) && w.dmg >= r.power);
+    if (r.upgrade) return save.level(r.upgrade) >= r.level;
+    if (r.power) return WEAPONS.some(w => save.data.weapons.includes(w.id) && weaponDamage(w, save.data.upgrades) >= r.power);
     return true;
   }
   render() {
     const d = save.data;
-    const tabs = [['list', 'NAUGHTY LIST'], ['armory', 'ARMORY'], ['tools', 'TOOLS'], ['skins', 'SKINS'], ['vans', 'VANS'], ['touch', 'TOUCH']];
+    const tabs = [['list', 'NAUGHTY LIST'], ['upgrades', 'UPGRADES'], ['armory', 'ARMORY'], ['tools', 'GEAR'], ['skins', 'SKINS'], ['vans', 'VANS'], ['touch', 'TOUCH']];
+    const lv = d.upgrades;
     const el = screen(`
       <div class="hub">
         <div class="hub-left">
@@ -96,11 +98,13 @@ export class Hub {
             <div class="coal">${d.coal}</div>
             <div>Names crossed off: <b>${d.kills}</b></div>
             <div>Jobs done: ${d.jobs}</div>
-            <div>Weapon: ${esc(WEAPONS.find(w => w.id === d.weapon).name)}</div>
+            <div>Weapon: ${esc(WEAPONS.find(w => w.id === d.weapon).name)} (${this.power()} dmg)</div>
+            <div class="lv-row">${UPGRADES.map(u => `<span title="${esc(u.name)}">${u.name.slice(0, 3).toUpperCase()} ${lv[u.id]}</span>`).join(' · ')}</div>
+            ${d.carDamage > 0.01 ? `<div style="color:#c66">Van damage: ${Math.round(d.carDamage * 100)}%</div>` : ''}
           </div>
           <div>
             <div class="hub-tabs">${tabs.map(([k, n]) => `<button class="btn ${this.tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
-            <div style="margin-top:8px;color:#666;font-size:12px">Coal is earned for every name crossed off. Spend it on weapons and tools to reach harder targets.</div>
+            <div style="margin-top:8px;color:#666;font-size:12px">Coal is earned for every name crossed off. It comes slowly. Spend it on upgrades, weapons and gear to reach harder targets.</div>
           </div>
         </div>
         <div class="hub-right panel" id="hub-right"></div>
@@ -108,10 +112,11 @@ export class Hub {
     el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { audio.play('page_turn', { vol: 0.6 }); this.tab = b.dataset.tab; this.render(); });
     const R = el.querySelector('#hub-right');
     if (this.tab === 'list') this.renderList(R);
-    if (this.tab === 'armory') this.renderShop(R, 'ARMORY', 'Tools of the trade. Bigger blades, bigger bounties.', WEAPONS, 'weapons', 'weapon', w => `DMG ${w.dmg} · SPEED ${(1 / w.rate).toFixed(1)} · REACH ${w.reach}m · GORE ${'&#9679;'.repeat(Math.round((w.gore || 1) * 2))}${w.trait ? `<div class="trait">${esc(w.trait)}</div>` : ''}`);
+    if (this.tab === 'armory') this.renderShop(R, 'ARMORY', 'Tools of the trade. Every weapon has its base damage; your Damage upgrades multiply it.', WEAPONS, 'weapons', 'weapon', w => { const up = weaponDamage(w, lv); return `BASE DMG ${w.dmg}${up !== w.dmg ? ` <b style="color:#e55">(${up} with upgrades)</b>` : ''} · SPEED ${(1 / w.rate).toFixed(1)} · REACH ${w.reach}m · GORE ${'&#9679;'.repeat(Math.round((w.gore || 1) * 2))}${w.trait ? `<div class="trait">${esc(w.trait)}</div>` : ''}`; });
+    if (this.tab === 'upgrades') this.renderUpgrades(R);
     if (this.tab === 'tools') this.renderTools(R);
     if (this.tab === 'skins') this.renderShop(R, 'SKINS', 'Wear a different face for the job.', SKINS, 'skins', 'skin', () => '');
-    if (this.tab === 'vans') this.renderShop(R, 'VANS', 'Something to haul the sack in.', CARS, 'cars', 'car', () => '');
+    if (this.tab === 'vans') this.renderVans(R);
     if (this.tab === 'touch') this.game.touch.renderSettings(R);
   }
   async renderList(R) {
@@ -119,12 +124,12 @@ export class Hub {
     R.innerHTML = `<h2>THE NAUGHTY LIST</h2><div class="sub">Checked twice. Every name has to go.</div>
       <div class="list"><h3>~ LIST No. ${d.listNo - 1} ~</h3>${d.list.map((j, i) => this.entryHTML(j, i)).join('')}</div>
       <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
-        <button class="btn" id="reroll">Check it twice (new list) · &#9670; 50</button>
+        <button class="btn" id="reroll">Check it twice (new list) · &#9670; 30</button>
         <button class="btn" id="reset" style="opacity:.5">Reset save</button>
       </div>`;
     R.querySelectorAll('[data-hunt]').forEach(b => b.onclick = () => { audio.play('pencil_scribble', { vol: 0.7 }); this.game.startJob(d.list[+b.dataset.hunt]); });
-    R.querySelector('#reroll').disabled = d.coal < 50;
-    R.querySelector('#reroll').onclick = () => { d.coal -= 50; this.newList(); audio.play('page_turn'); this.render(); };
+    R.querySelector('#reroll').disabled = d.coal < 30;
+    R.querySelector('#reroll').onclick = () => { if (d.coal < 30) return; d.coal -= 30; this.newList(); audio.play('page_turn'); this.render(); };
     R.querySelector('#reset').onclick = () => { if (confirm('Wipe all progress?')) { save.reset(); this.newList(); this.setKiller(); this.render(); } };
     for (const [i, j] of d.list.entries()) {
       portrait(j.model).then(url => { const img = R.querySelector(`#pt-${i}`); if (img) img.src = url; });
@@ -151,15 +156,44 @@ export class Hub {
     }).join('');
     R.querySelectorAll('[data-buy]').forEach(b => b.onclick = async () => {
       const it = items.find(x => x.id === b.dataset.buy); if (d.coal < it.price) return;
-      d.coal -= it.price; d[ownKey].push(it.id); d[eqKey] = it.id; save.write();
+      d.coal -= it.price; d[ownKey].push(it.id); d[eqKey] = it.id; if (ownKey === 'cars') d.carDamage = 0; save.write();
       audio.play('coins_gather_medium', { vol: 0.8 }); audio.play(ownKey === 'weapons' ? 'weapon_upgrade' : 'select_2', { vol: 0.8 });
       await this.setKiller(); this.render();
     });
     R.querySelectorAll('[data-eq]').forEach(b => b.onclick = async () => { d[eqKey] = b.dataset.eq; save.write(); audio.play(ownKey === 'weapons' ? 'weapon_equip' : 'select_1'); await this.setKiller(); this.render(); });
   }
+  renderUpgrades(R) {
+    const d = save.data, now = perks(d.upgrades);
+    const effect = { health: `${now.maxHp} max HP · takes ${Math.round(now.armor * 100)}% damage`, stealth: `noise ${Math.round(now.noise * 100)}% · noticed ${Math.round(1 / now.notice * 100 - 100)}% slower · bells ${now.bells ? Math.round(now.bells * 100) + '%' : 'silent'}`,
+      damage: `x${now.dmg.toFixed(2)} damage · ${esc(WEAPONS.find(w => w.id === d.weapon).name)} hits for ${this.power()}`, speed: `x${now.move.toFixed(2)} move speed · x${(1 / now.swing).toFixed(2)} swing speed` };
+    R.innerHTML = `<h2>UPGRADES</h2><div class="sub">Four ways to become something worse. Every level costs more than the last.</div>` + UPGRADES.map(u => {
+      const l = d.upgrades[u.id], max = l >= MAX_LEVEL, cost = UPGRADE_COST[l];
+      return `<div class="shop-item ${max ? 'owned' : ''}"><div><div class="nm">${esc(u.name)} <span class="pips">${'&#9670;'.repeat(l)}<span style="opacity:.25">${'&#9670;'.repeat(MAX_LEVEL - l)}</span></span></div><div class="desc">${esc(u.desc)}</div><div class="stats">Now: ${effect[u.id]}</div></div>
+        <div class="act">${max ? '<span class="price">MAX</span>' : `<span class="price">${cost}</span><button class="btn" data-up="${u.id}" ${d.coal >= cost ? '' : 'disabled'}>LEVEL ${l + 1}</button>`}</div></div>`;
+    }).join('');
+    R.querySelectorAll('[data-up]').forEach(b => b.onclick = () => {
+      const id = b.dataset.up, l = d.upgrades[id], cost = UPGRADE_COST[l];
+      if (l >= MAX_LEVEL || d.coal < cost) return;
+      d.coal -= cost; d.upgrades[id] = l + 1; save.write();
+      audio.play('coins_gather_medium', { vol: 0.8 }); audio.play('weapon_upgrade', { vol: 0.7 }); this.render();
+    });
+  }
+  renderVans(R) {
+    this.renderShop(R, 'VANS', 'Something to haul the sack in. Damage stays on the van until you pay for repairs.', CARS, 'cars', 'car', c => `ARMOR ${c.armor} · SPEED x${(c.speed || 1).toFixed(2)}`);
+    const d = save.data;
+    if (d.carDamage > 0.01) {
+      const cost = this.repairCost();
+      const div = document.createElement('div'); div.className = 'shop-item';
+      div.innerHTML = `<div><div class="nm">Repair the van</div><div class="desc">Dents, glass and a radiator full of snow. ${Math.round(d.carDamage * 100)}% damaged: slower and closer to dying on the road.</div></div>
+        <div class="act"><span class="price">${cost}</span><button class="btn" id="repair" ${d.coal >= cost ? '' : 'disabled'}>REPAIR</button></div>`;
+      R.insertBefore(div, R.children[2] || null);
+      div.querySelector('#repair').onclick = () => { if (d.coal < cost) return; d.coal -= cost; d.carDamage = 0; save.write(); audio.play('coins_gather_medium'); audio.play('metal_clang', { vol: 0.5 }); this.render(); };
+    }
+  }
+  repairCost() { return Math.max(5, Math.round(save.data.carDamage * 220)); }
   renderTools(R) {
     const d = save.data;
-    R.innerHTML = `<h2>TOOLS</h2><div class="sub">Tricks of the trade. Some targets can't be reached without them.</div>` + TOOLS.map(t => {
+    R.innerHTML = `<h2>GEAR</h2><div class="sub">Tricks of the trade. Some targets can't be reached without them.</div>` + TOOLS.map(t => {
       const owned = d.tools.includes(t.id); const locked = t.needs && !d.tools.includes(t.needs);
       return `<div class="shop-item ${owned ? 'owned' : ''}"><div><div class="nm">${esc(t.name)}</div><div class="desc">${esc(t.desc)}</div></div>
         <div class="act">${owned ? '' : `<span class="price">${t.price}</span><button class="btn" data-buy="${t.id}" ${d.coal >= t.price && !locked ? '' : 'disabled'}>BUY</button>`}</div></div>`;

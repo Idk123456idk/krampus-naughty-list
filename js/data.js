@@ -49,22 +49,89 @@ export const TIERS = {
 };
 
 // Weapons. file: assets/weapons/<file>.glb  len: in-hand length in meters  grip: fraction from handle end
+// Each weapon has its own swing (anim) and a trait that changes how a fight plays out:
+//   bleed: bleeding added per hit (hurts over time)   stagger: seconds the victim reels   knock: knockback (m)
+//   arc: hits everyone inside this swing angle         pierce: hits this many people in a line
+//   crit: [chance, multiplier]   multi: hits per swing   limb: chance to take an arm off the living
+//   cripple: seconds the victim hobbles   shock: stagger radius around the impact   noise: hit noise radius
+//   gore: blood multiplier   headpop / bisect / guts: chance on a kill   decap: chance to take the head on a kill
+//   shells/reload/spread: shotgun   combo: each hit in a row swings faster
 export const WEAPONS = [
-  { id: 'dagger', name: 'Rusty Dagger', file: 'dagger', price: 0, dmg: 30, rate: 0.55, reach: 1.1, len: 0.42, grip: 0.18, kind: 'stab', desc: 'Short, quiet, intimate. Krampus\' oldest friend.' },
-  { id: 'wrench', name: 'Pipe Wrench', file: 'Wrench', price: 140, dmg: 36, rate: 0.75, reach: 1.2, len: 0.45, grip: 0.15, kind: 'blunt', desc: 'Loosens bolts. And teeth.' },
-  { id: 'hammer', name: 'Claw Hammer', file: 'Hammer', price: 220, dmg: 42, rate: 0.7, reach: 1.15, len: 0.4, grip: 0.15, kind: 'blunt', desc: 'Every problem looks like a skull.' },
-  { id: 'saw', name: 'Bone Saw', file: 'Saw', price: 420, dmg: 48, rate: 0.85, reach: 1.3, len: 0.62, grip: 0.1, kind: 'saw', decap: 0.35, desc: 'Back and forth. Back and forth. Back and forth.' },
-  { id: 'shovel', name: 'Grave Shovel', file: 'Shovel', price: 520, dmg: 52, rate: 0.95, reach: 1.7, len: 1.15, grip: 0.12, kind: 'blunt', desc: 'Kill them and bury them with the same tool.' },
-  { id: 'axe', name: 'Wood Axe', file: 'Axe', price: 750, dmg: 62, rate: 0.95, reach: 1.5, len: 0.88, grip: 0.12, kind: 'chop', decap: 0.3, desc: 'For chopping Christmas trees. And families.' },
-  { id: 'pickaxe', name: 'Pickaxe', file: 'Pickaxe', price: 950, dmg: 68, rate: 1.05, reach: 1.5, len: 0.9, grip: 0.12, kind: 'stab', desc: 'Mines for coal. Finds it in their chest.' },
-  { id: 'mace', name: 'Spiked Mace', file: 'mace', price: 1250, dmg: 74, rate: 1.0, reach: 1.4, len: 0.8, grip: 0.12, kind: 'blunt', desc: 'Medieval problem solving.' },
-  { id: 'sawedoff', name: 'Sawed-Off Shotgun', file: 'Shotgun_SawedOff', price: 1500, dmg: 85, rate: 1.4, reach: 6.0, len: 0.7, grip: 0.3, kind: 'gun', gun: true, desc: 'Loud. Very loud. Everyone in the house will hear it.' },
-  { id: 'katana', name: 'Katana', file: 'katana', price: 1800, dmg: 80, rate: 0.6, reach: 1.7, len: 1.0, grip: 0.16, kind: 'slash', decap: 0.55, desc: 'Fast and clean. Heads come off easy.' },
-  { id: 'spear', name: 'Boar Spear', file: 'spear', price: 2000, dmg: 78, rate: 0.85, reach: 2.4, len: 1.9, grip: 0.3, kind: 'stab', desc: 'Pin them to the drywall.' },
-  { id: 'warhammer', name: 'War Hammer', file: 'war_hammer', price: 2600, dmg: 105, rate: 1.25, reach: 1.6, len: 1.1, grip: 0.12, kind: 'blunt', desc: 'Turns people into paste.' },
-  { id: 'doubleaxe', name: 'Executioner\'s Axe', file: 'double_axe', price: 3400, dmg: 115, rate: 1.15, reach: 1.7, len: 1.05, grip: 0.12, kind: 'chop', decap: 0.7, desc: 'Built for necks.' },
-  { id: 'halberd', name: 'Halberd', file: 'halberd', price: 4200, dmg: 120, rate: 1.2, reach: 2.6, len: 2.1, grip: 0.3, kind: 'chop', decap: 0.5, desc: 'Reach out and remove someone.' },
-  { id: 'zwei', name: 'Krampus Greatsword', file: 'zweinhander', price: 6000, dmg: 150, rate: 1.3, reach: 2.0, len: 1.5, grip: 0.12, kind: 'slash', decap: 0.85, desc: 'The last thing the naughtiest ever see.' },
+  { id: 'dagger', name: 'Rusty Dagger', file: 'dagger', price: 0, dmg: 30, rate: 0.5, reach: 1.1, len: 0.42, grip: 0.18, kind: 'stab', anim: 'stab',
+    bleed: 5, quiet: true, backstab: 5, guts: 0.25, gore: 0.8, noise: 0, stagger: 0.4,
+    trait: 'SILENT · Unaware kills make no sound. Deep cuts bleed. Backstabs monsters for 5x.',
+    desc: 'Short, quiet, intimate. Krampus\' oldest friend.',
+    kills: ['You open {n}\'s throat from ear to ear and hold them while it empties.', 'Six fast stabs. {n} counts every one.', 'You slide the blade under {n}\'s ribs and twist.'] },
+  { id: 'wrench', name: 'Pipe Wrench', file: 'Wrench', price: 140, dmg: 36, rate: 0.75, reach: 1.2, len: 0.45, grip: 0.15, kind: 'blunt', anim: 'overhead',
+    stagger: 1.2, teeth: true, gore: 0.9, noise: 5,
+    trait: 'STUN · Victims reel for over a second. Knocks teeth loose.',
+    desc: 'Loosens bolts. And teeth.',
+    kills: ['{n} spits teeth across the carpet, then stops spitting.', 'You tighten the wrench around {n}\'s windpipe. Lefty-loosey.', 'The jaw goes first. Then the rest of {n}\'s face.'] },
+  { id: 'hammer', name: 'Claw Hammer', file: 'Hammer', price: 220, dmg: 40, rate: 0.6, reach: 1.15, len: 0.4, grip: 0.15, kind: 'blunt', anim: 'overhead',
+    crit: [0.3, 2.2], headpop: 0.35, stagger: 0.6, gore: 1, noise: 5,
+    trait: 'SKULL CRACK · 30% chance of a 2.2x critical. Crits can pop heads.',
+    desc: 'Every problem looks like a skull.',
+    kills: ['The claw end goes in. It comes out with a piece of {n}.', 'Tap. Tap. Crack. {n}\'s skull gives like an egg.', 'You nail {n} to the floor. The hard way.'] },
+  { id: 'saw', name: 'Bone Saw', file: 'Saw', price: 420, dmg: 54, rate: 0.95, reach: 1.3, len: 0.62, grip: 0.1, kind: 'saw', anim: 'saw',
+    multi: 3, bleed: 9, limb: 0.35, decap: 0.35, guts: 0.3, gore: 1.5, stagger: 0.7, noise: 6,
+    trait: 'GRINDER · Saws three times per swing. Heavy bleeding. Takes arms off the living.',
+    desc: 'Back and forth. Back and forth. Back and forth.',
+    kills: ['You saw into {n}\'s neck while they scream.', 'The teeth catch on bone. You keep sawing.', '{n} is sawn open like a Christmas ham.'] },
+  { id: 'shovel', name: 'Grave Shovel', file: 'Shovel', price: 520, dmg: 50, rate: 0.95, reach: 1.7, len: 1.15, grip: 0.12, kind: 'blunt', anim: 'sweep',
+    arc: 1.4, knock: 1.4, stagger: 0.9, gore: 1, noise: 7, decap: 0.12,
+    trait: 'SWEEP · Wide swing hits everyone in front and knocks them flat. The edge can take a head.',
+    desc: 'Kill them and bury them with the same tool.',
+    kills: ['The flat of the shovel rings off {n}\'s skull like a church bell.', 'You dig the blade into {n}\'s neck. Six feet, later.', '{n} goes down. You keep digging.'] },
+  { id: 'axe', name: 'Wood Axe', file: 'Axe', price: 750, dmg: 62, rate: 0.95, reach: 1.5, len: 0.88, grip: 0.12, kind: 'chop', anim: 'overhead',
+    limb: 0.3, decap: 0.3, bisect: 0.1, guts: 0.2, gore: 1.2, stagger: 0.6, noise: 6,
+    trait: 'LUMBERJACK · Chops arms off the living. Disarmed cops can\'t shoot.',
+    desc: 'For chopping Christmas trees. And families.',
+    kills: ['You split {n} down to the collarbone.', 'The blade bites deep. {n} comes apart.', 'You chop {n} like firewood.'] },
+  { id: 'pickaxe', name: 'Pickaxe', file: 'Pickaxe', price: 950, dmg: 66, rate: 1.0, reach: 1.5, len: 0.9, grip: 0.12, kind: 'stab', anim: 'overhead',
+    cripple: 8, bleed: 3, guts: 0.45, gore: 1.2, stagger: 0.8, noise: 6, headpop: 0.15,
+    trait: 'CRIPPLE · The spike goes through bone. Victims hobble at half speed and can\'t escape.',
+    desc: 'Mines for coal. Finds it in their chest.',
+    kills: ['The spike punches through {n}\'s sternum and pins them to the floor.', 'You pry {n}\'s ribcage open like a seam of coal.', 'One swing through the top of {n}\'s head.'] },
+  { id: 'mace', name: 'Spiked Mace', file: 'mace', price: 1250, dmg: 72, rate: 1.0, reach: 1.4, len: 0.8, grip: 0.12, kind: 'blunt', anim: 'overhead',
+    bleed: 4, stagger: 0.9, knock: 0.6, headpop: 0.3, gore: 1.4, noise: 8,
+    trait: 'FLAYER · Spikes tear skin off on every hit: bleeding, stagger and knockback.',
+    desc: 'Medieval problem solving.',
+    kills: ['The spikes come away with most of {n}\'s face.', '{n}\'s head bursts like a dropped pumpkin.', 'You tenderise {n}. Thoroughly.'] },
+  { id: 'sawedoff', name: 'Sawed-Off Shotgun', file: 'Shotgun_SawedOff', price: 1500, dmg: 90, rate: 0.6, reach: 6.0, len: 0.7, grip: 0.3, kind: 'gun', anim: 'gun', gun: true,
+    shells: 2, reload: 1.9, spread: 0.55, knock: 2.2, guts: 1, headpop: 0.4, gore: 2, noise: 40,
+    trait: 'BUCKSHOT · Two shells, then a slow reload. Hits everyone in the cone. Leaves very little behind.',
+    desc: 'Loud. Very loud. Everyone in the house will hear it.',
+    kills: ['{n} is blown across the room.', 'The buckshot takes most of {n} with it.', 'There is not much left of {n}\'s chest.', '{n} is painted across the wallpaper.'] },
+  { id: 'katana', name: 'Katana', file: 'katana', price: 1800, dmg: 72, rate: 0.55, reach: 1.7, len: 1.0, grip: 0.16, kind: 'slash', anim: 'slash',
+    combo: true, crit: [0.2, 1.8], decap: 0.55, bisect: 0.2, limb: 0.15, bleed: 3, gore: 1.3, stagger: 0.45, noise: 3,
+    trait: 'FLOW · Every hit in a row swings faster (up to 4x). Clean cuts: heads, arms, halves.',
+    desc: 'Fast and clean. Heads come off easy.',
+    kills: ['A single cut. {n} doesn\'t understand yet that it\'s dead.', 'You carve {n} open shoulder to hip.', 'Red ribbons everywhere. {n} drops.'] },
+  { id: 'spear', name: 'Boar Spear', file: 'spear', price: 2000, dmg: 78, rate: 0.85, reach: 2.4, len: 1.9, grip: 0.3, kind: 'stab', anim: 'thrust',
+    pierce: 2, pin: 1.4, cripple: 4, guts: 0.4, bleed: 3, gore: 1.2, noise: 4,
+    trait: 'SKEWER · Long reach. Runs through two people in a line and pins them in place.',
+    desc: 'Pin them to the drywall.',
+    kills: ['You run {n} through and lift them off the floor.', 'The spear goes in the front and out the back of {n}.', '{n} slides down the shaft toward you, still reaching.'] },
+  { id: 'warhammer', name: 'War Hammer', file: 'war_hammer', price: 2600, dmg: 110, rate: 1.3, reach: 1.6, len: 1.1, grip: 0.12, kind: 'blunt', anim: 'heavy',
+    shock: 2.6, stagger: 1.4, knock: 1.6, headpop: 0.6, gore: 1.7, noise: 12,
+    trait: 'QUAKE · Every impact staggers everyone nearby. Kills often turn heads to paste.',
+    desc: 'Turns people into paste.',
+    kills: ['{n} folds up like a lawn chair.', 'There is a {n}-shaped dent in the floor now.', 'The hammer comes down. {n}\'s head is no longer a shape.'] },
+  { id: 'doubleaxe', name: 'Executioner\'s Axe', file: 'double_axe', price: 3400, dmg: 115, rate: 1.15, reach: 1.7, len: 1.05, grip: 0.12, kind: 'chop', anim: 'heavy',
+    decap: 0.7, execDecap: true, limb: 0.35, bisect: 0.25, guts: 0.3, gore: 1.6, stagger: 1.0, noise: 8,
+    trait: 'HEADSMAN · Executions always take the head. Kills can split them in two.',
+    desc: 'Built for necks.',
+    kills: ['The axe comes down and {n} comes apart at the waist.', 'You chop through {n} and into the floorboards.', 'A headsman\'s swing. {n} never finishes the scream.'] },
+  { id: 'halberd', name: 'Halberd', file: 'halberd', price: 4200, dmg: 118, rate: 1.2, reach: 2.6, len: 2.1, grip: 0.3, kind: 'chop', anim: 'sweep',
+    arc: 1.1, knock: 1.0, limb: 0.3, decap: 0.5, bisect: 0.2, guts: 0.3, gore: 1.5, stagger: 0.8, noise: 7,
+    trait: 'POLEARM · Longest reach. Sweeping arc hits everyone at the end of the pole.',
+    desc: 'Reach out and remove someone.',
+    kills: ['The hook catches {n} and opens them up on the way back.', 'You reach across the room and take {n} apart.', '{n} is chopped down like a winter tree.'] },
+  { id: 'zwei', name: 'Krampus Greatsword', file: 'zweinhander', price: 6000, dmg: 150, rate: 1.3, reach: 2.0, len: 1.5, grip: 0.12, kind: 'slash', anim: 'sweep',
+    arc: 1.9, knock: 1.2, decap: 0.6, bisect: 0.5, limb: 0.4, guts: 0.5, gore: 2, stagger: 1.0, noise: 8,
+    trait: 'CLEAVER · Huge arc cleaves through everyone in front. Cuts people clean in half.',
+    desc: 'The last thing the naughtiest ever see.',
+    kills: ['The greatsword goes through {n} like they were never there.', '{n} is cut in two. Both halves are still screaming.', 'One swing. Two pieces of {n}.'] },
 ];
 
 export const TOOLS = [
@@ -106,6 +173,10 @@ export const KILL_TEXT = {
   gun: ['{n} is blown across the room.', 'The buckshot takes most of {n} with it.', 'There is not much left of {n}\'s chest.'],
 };
 export const DECAP_TEXT = ['{n}\'s head rolls under the couch.', 'You take {n}\'s head clean off.', '{n}\'s head hits the floor a second before the body does.'];
+export const BISECT_TEXT = ['{n} is cut clean in half at the waist.', 'The top half of {n} slides off the bottom half.', '{n} comes apart in two pieces.'];
+export const HEADPOP_TEXT = ['{n}\'s head bursts like a dropped pumpkin.', 'There\'s nothing above {n}\'s shoulders anymore. Just red mist.', '{n}\'s skull comes apart in a spray of bone and brains.'];
+export const GUTS_TEXT = ['{n}\'s guts slop out onto the floor.', '{n} tries to hold their insides in. It doesn\'t work.', 'You open {n} up and everything falls out.'];
+export const BLEED_TEXT = ['{n} bleeds out on the carpet.', '{n} slumps against the wall and stops moving. Bled dry.', '{n} runs out of blood before they run out of house.'];
 export const STEALTH_TEXT = ['{n} never saw you coming.', 'You clamp a hand over {n}\'s mouth and finish it quietly.', '{n} dies without a sound.'];
 export const SPOTTED_LINES = ['WHAT THE HELL IS THAT?!', 'OH GOD! OH GOD!', 'GET OUT OF MY HOUSE!', 'SOMEBODY HELP!', 'NO NO NO NO', 'IT\'S IN THE HOUSE!', 'RUN! RUN!'];
 export const COP_LINES = ['FREEZE!', 'POLICE! DROP IT!', 'SHOTS FIRED!', 'DON\'T MOVE!'];

@@ -5,10 +5,10 @@ import { Actor } from './actor.js';
 import { furnishHouse } from './interior.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
-import { Blood, addShake, applyShake, bloodFlash } from './fx.js';
+import { Gore, addShake, applyShake, bloodFlash } from './fx.js';
 import { CLIP } from './psx.js';
 import { $, hud, setHud, log, tip, Labels, screen } from './ui.js';
-import { WEAPONS, ARCHETYPES, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
+import { WEAPONS, ARCHETYPES, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, BISECT_TEXT, HEADPOP_TEXT, GUTS_TEXT, BLEED_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
 import { fullName } from './list.js';
 
 const OPEN_DOOR_SECONDS = 1;
@@ -28,7 +28,8 @@ export class House {
     this.treeLight = new THREE.PointLight(0xff6050, 3, 3.5, 1.4); this.group.add(this.treeLight);
     this.killerLight = new THREE.PointLight(0xff2a10, 4, 4.5, 1.5); this.group.add(this.killerLight);
     this.muzzle = new THREE.PointLight(0xffcc66, 0, 6, 1.5); this.group.add(this.muzzle);
-    this.blood = new Blood(this.group);
+    this.gore = new Gore(this.group); this.blood = this.gore.blood;
+    this.parts = [];
   }
 
   async loadAddress(address) {
@@ -42,6 +43,8 @@ export class House {
     this.spots = room.spots;
     this.hotspots = room.hotspots;
     this.scene.add(this.root);
+    this.root.updateMatrixWorld(true);
+    this.gore.setSurfaces(this.houseMeshes, room.floor);
     for (const light of this.roomLights) this.group.remove(light);
     this.roomLights = room.lights.map(([x, y, z]) => {
       const light = new THREE.PointLight(0xffcf8d, 15, 11, 1.5);
@@ -82,7 +85,7 @@ export class House {
     this.setClip(true);
     this.camPos = null;
     this.confirmLeave = false;
-    this.blood.clear();
+    this.gore.clear(); this.disposeParts();
     this.power = true; this.policeT = -1; this.copsArrived = false; this.over = false; this.camYaw = Math.PI * 0.25; this.camYawT = this.camYaw;
     const houseScale = 1.65;
     this.camDist = 9 * houseScale;
@@ -94,7 +97,8 @@ export class House {
     await ka.setWeapon(w);
     const maxHp = 100 + (save.has('hide') ? 60 : 0) + (save.has('hide2') ? 80 : 0);
     const spot = this.spots[job.entry];
-    this.k = { actor: ka, floor: 0, pos: spot.p.clone(), yaw: spot.yaw, path: [], run: false, hp: maxHp, maxHp, state: 'idle', weapon: w, target: null, swing: null, dead: false, stepT: 0, bellT: 2 };
+    this.k = { actor: ka, floor: 0, pos: spot.p.clone(), yaw: spot.yaw, path: [], run: false, hp: maxHp, maxHp, state: 'idle', weapon: w, target: null, swing: null, dead: false, stepT: 0, bellT: 2,
+      shells: w.shells || 0, reloadT: 0, combo: 0, comboT: 0, weaponBlood: 0, bloodyFeet: 0, footLeft: false };
     this.group.add(ka.root);
     this.place(this.k);
     // victims
@@ -134,7 +138,7 @@ export class House {
     this.updateObjective();
     setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nRIGHT-CLICK  STOP');
     $('hud-help').style.whiteSpace = 'pre';
-    setHud('hud-weapon', w.name.toUpperCase());
+    this.weaponHud();
     this.updateHp();
     audio.playMusic('house', 0.32);
     audio.loop('clock', 'clock_ticking', 0.12);
@@ -150,9 +154,10 @@ export class House {
 
   async spawnVictim(p, arch, poi) {
     const job = this.job;
-    const a = await Actor.create(p.model, p.type === 'monster' ? 2.0 : rand(1.62, 1.85));
+    const height = p.type === 'monster' ? 2.0 : rand(1.62, 1.85);
+    const a = await Actor.create(p.model, height);
     const v = {
-      actor: a, p, arch, isTarget: p.isTarget, hp: arch.hp, maxHp: arch.hp, floor: poi.floor, pos: poi.p.clone(), yaw: poi.yaw,
+      actor: a, height, p, arch, isTarget: p.isTarget, hp: arch.hp, maxHp: arch.hp, floor: poi.floor, pos: poi.p.clone(), yaw: poi.yaw,
       poi, home: poi, act: poi.act, state: 'idle', path: [], aware: 0, t: rand(0, 3), lineT: 0, attackT: rand(0.5, 1.5), deadT: 0, overkill: 0,
       female: p.gender === 'f', monster: p.type === 'monster', cop: p.type === 'police', wander: rand(15, 40), key: 'v' + Math.random(),
     };
@@ -171,10 +176,11 @@ export class House {
     this.scene.remove(this.group);
     for (const v of this.victims || []) v.actor.dispose();
     this.k?.actor.dispose();
+    this.disposeParts();
     this.labels.clear(); tip('');
     this.setClip(false);
     this.scene.remove(this.root);
-    this.blood.clear();
+    this.gore.clear();
     this.root = null;
     this.shell = null;
     this.houseMeshes = [];
@@ -368,80 +374,289 @@ export class House {
   }
 
   // ---------------------------------------------------------------- combat
+  weaponHud() {
+    const k = this.k, w = k.weapon; let t = w.name.toUpperCase();
+    if (w.shells) t += '  ' + (k.reloadT > 0 ? 'RELOADING...' : `[${'#'.repeat(k.shells)}${'-'.repeat(w.shells - k.shells)}]`);
+    if (w.combo && k.combo > 0) t += `  FLOW x${k.combo + 1}`;
+    setHud('hud-weapon', t);
+  }
   startSwing(target) {
     const k = this.k, w = k.weapon;
-    k.swing = { t: 0, dur: w.rate, hitAt: w.gun ? 0.35 : 0.58, done: false, target };
+    if (w.shells && (k.shells <= 0 || k.reloadT > 0)) return false;
+    const anim = w.anim || 'overhead';
+    const hitAt = { stab: 0.45, thrust: 0.5, heavy: 0.66, sweep: 0.56, slash: 0.42, saw: 0.38, gun: 0.3 }[anim] ?? 0.58;
+    const dur = w.rate * (w.combo ? 1 - 0.14 * k.combo : 1);
+    const hits = w.multi ? Array.from({ length: w.multi }, (_, i) => hitAt + i * 0.18) : [hitAt];
+    k.swing = { t: 0, dur, hits, n: 0, target, killed: new Set() };
     k.state = 'attack';
-    audio.play(w.gun ? 'weapon_equip' : pick(['whoosh_1', 'whoosh_2', 'swipe']), { vol: 0.5, rate: rand(0.85, 1.1) });
+    const r = rand(0.85, 1.1);
+    if (anim === 'heavy') { audio.play('whoosh_1', { vol: 0.6, rate: 0.55 }); audio.play('growl', { vol: 0.25, rate: 0.8, dur: 0.8 }); }
+    else if (anim === 'sweep') audio.play('whoosh_2', { vol: 0.6, rate: 0.7 * r });
+    else if (anim === 'slash') { audio.play('swipe', { vol: 0.6, rate: 1.35 * r }); if (w.combo && k.combo) audio.play('sword_unsheath', { vol: 0.25, rate: 1 + k.combo * 0.15 }); }
+    else if (anim === 'saw') audio.play('razor_buzz', { vol: 0.45, rate: r });
+    else if (anim === 'stab' || anim === 'thrust') audio.play('swipe', { vol: 0.45, rate: 1.2 * r });
+    else if (anim !== 'gun') audio.play(pick(['whoosh_1', 'whoosh_2', 'swipe']), { vol: 0.5, rate: r });
+    return true;
   }
   weaponHitSound(kind, heavy) {
     const s = {
       stab: ['squelching_1', 'squelching_3', 'cork_stabbed', 'splat_quick'], blunt: ['crunch', 'bone_snap', 'crunch_quick', 'punch'], chop: ['crunch_splat', 'crunch_splat_2', 'bone_snap'],
-      slash: ['sword_slice', 'splat_double_quick', 'squelching_2'], saw: ['razor_buzz', 'squelching_4', 'drill_whizz'], gun: ['shot_muffled'],
+      slash: ['sword_slice', 'splat_double_quick', 'squelching_2'], saw: ['razor_buzz', 'squelching_4', 'drill_whizz'], gun: ['splat_double_quick', 'crunch_splat'],
     }[kind] || ['punch'];
     audio.play(pick(s), { vol: 0.9, rate: rand(0.85, 1.05) });
     if (heavy) audio.play(pick(['bone_snap', 'crunch_splat', 'squelching_4']), { vol: 0.8, rate: rand(0.8, 1) });
   }
+  // who a swing actually connects with: one victim, an arc, a line, or a shotgun cone
+  gatherTargets(primary, w) {
+    const k = this.k, out = [];
+    const fwd = new THREE.Vector3(Math.sin(k.yaw), 0, Math.cos(k.yaw));
+    const lying = v => v.state === 'dead' || v.act === 'sleep' || v.act === 'bath';
+    const reachOf = v => (w.reach + (lying(v) ? 0.9 : 0.45)) * 1.25;
+    const near = v => v && v.state !== 'escaped' && v.floor === k.floor;
+    const angleTo = v => { const to = v.pos.clone().sub(k.pos).setY(0); const d = to.length(); return d < 0.05 ? 0 : Math.acos(clamp(to.divideScalar(d).dot(fwd), -1, 1)); };
+    if (w.gun) {
+      for (const v of this.victims) {
+        if (!near(v) || v.state === 'dead' && v !== primary) continue;
+        const d = Math.hypot(v.pos.x - k.pos.x, v.pos.z - k.pos.z);
+        if (d > w.reach || v !== primary && angleTo(v) > w.spread / 2) continue;
+        if (d > 1.5 && !this.nav[k.floor].los(k.pos.x, k.pos.z, v.pos.x, v.pos.z)) continue;
+        out.push([v, clamp(1.3 - d / w.reach * 0.8, 0.45, 1.3)]);
+      }
+      return out;
+    }
+    if (near(primary) && primary.pos.distanceTo(k.pos) <= reachOf(primary)) out.push([primary, 1]);
+    if (w.arc) {
+      for (const v of this.victims) {
+        if (v === primary || !near(v) || v.state === 'dead') continue;
+        if (v.pos.distanceTo(k.pos) <= reachOf(v) && angleTo(v) <= w.arc / 2) out.push([v, 0.85]);
+      }
+    } else if (w.pierce && out.length) {
+      const line = [];
+      for (const v of this.victims) {
+        if (v === primary || !near(v) || v.state === 'dead') continue;
+        const to = v.pos.clone().sub(k.pos).setY(0), along = to.dot(fwd), side = to.addScaledVector(fwd, -along).length();
+        if (along > 0 && along <= w.reach + 0.8 && side < 0.6) line.push([v, along]);
+      }
+      line.sort((x, y) => x[1] - y[1]);
+      for (const [v] of line.slice(0, w.pierce - 1)) out.push([v, 0.8]);
+    }
+    return out;
+  }
   resolveHit() {
-    const k = this.k, sw = k.swing, v = sw.target, w = k.weapon;
-    if (!v) return;
-    const reach = w.reach + (v.state === 'dead' || v.act === 'sleep' || v.act === 'bath' ? 0.9 : 0.45);
-    if (v.floor !== k.floor || v.pos.distanceTo(k.pos) > reach * 1.25) { audio.play('whoosh_2', { vol: 0.3 }); return; }
-    if (w.gun) { this.muzzle.position.copy(k.actor.weaponTip()); this.muzzle.intensity = 30; audio.play('shot_muffled', { vol: 1, rate: 0.8 }); audio.play('shot_muffled', { vol: 0.8, rate: 0.6 }); addShake(0.5); this.noise(k.pos, k.floor, 40, true); }
+    const k = this.k, sw = k.swing, w = k.weapon;
+    if (w.gun) {
+      this.muzzle.position.copy(k.actor.weaponTip()); this.muzzle.intensity = 40;
+      audio.play('shot_muffled', { vol: 1, rate: 0.8 }); audio.play('shot_muffled', { vol: 0.8, rate: 0.6 }); addShake(0.6); this.noise(k.pos, k.floor, w.noise || 40, true);
+      k.shells--; if (k.shells <= 0) { k.reloadT = w.reload; this.later(() => audio.play('weapon_pick_up', { vol: 0.6, rate: 0.8 }), 350); }
+      this.weaponHud();
+    }
+    const targets = this.gatherTargets(sw.target, w);
+    if (!targets.length) { if (!w.gun) audio.play('whoosh_2', { vol: 0.3 }); return; }
+    for (const [v, mult] of targets) this.hitVictim(v, w, mult, sw);
+    if (!w.gun && w.noise) this.noise(k.pos, k.floor, w.noise);
+    if (targets.length > 1 && !w.gun) log(w.pierce ? `You run the spear through ${targets.length} of them.` : `The swing catches ${targets.length} of them.`, 'red');
+    k.weaponBlood = Math.min(1, k.weaponBlood + 0.07 * targets.length); k.actor.bloodyWeapon(k.weaponBlood);
+  }
+  hitVictim(v, w, mult, sw) {
+    const k = this.k, fy = this.floorY[v.floor], gore = w.gore || 1;
     const hitPos = v.actor.boneWorld(v.state === 'dead' ? 'Spine' : 'Spine2');
-    const dir = hitPos.clone().sub(k.pos).setY(0.3).normalize();
-    const fy = this.floorY[v.floor];
-    if (v.state === 'dead') { // overkill
-      this.weaponHitSound(w.kind, true);
-      this.blood.burst(hitPos, 70, 3.2, dir, fy);
-      if (v.overkill < 5) { v.overkill++; this.job.overkill++; }
-      const limbs = ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head'];
-      if ((w.kind === 'chop' || w.kind === 'saw' || w.kind === 'slash') && Math.random() < 0.6) {
-        const limb = pick(limbs.filter(l => !v.lost?.includes(l)));
-        if (limb) { v.lost = [...(v.lost || []), limb]; v.actor.hideBone(limb); this.blood.spray(() => v.actor.boneWorld(limb), 1.2, 60, fy, () => new THREE.Vector3(rand(-1, 1), 0.6, rand(-1, 1))); log(limb === 'Head' ? `${v.p.first}'s head comes away in your hand.` : `You hack a limb off what's left of ${v.p.first}.`, 'red'); }
-      } else log(pick(['You keep going.', 'Again.', 'And again.', 'It\'s not enough.', 'Wet. Red. Quiet.']), 'red');
-      addShake(0.25);
-      return;
+    const dir = hitPos.clone().sub(k.pos).setY(0).normalize(); dir.y = 0.3; dir.normalize();
+    if (v.state === 'dead') {
+      if (sw.killed.has(v)) { this.blood.burst(hitPos, 25 * gore, 2.6, dir, fy); this.weaponHitSound(w.kind, false); return; }
+      this.overkill(v, w, hitPos, dir); return;
     }
     const unaware = v.act === 'sleep' || v.act === 'bath' || v.state === 'cower' || v.aware < 1 && !['flee', 'fight'].includes(v.state);
-    let dmg = w.dmg * rand(0.85, 1.15);
-    let execution = false;
-    if (unaware) { if (v.monster) dmg *= 3; else { dmg = 9999; execution = true; } }
+    let dmg = w.dmg * rand(0.85, 1.15) * mult / (w.multi || 1), crit = false, execution = false;
+    if (w.crit && Math.random() < w.crit[0]) { dmg *= w.crit[1]; crit = true; }
+    if (unaware) { if (v.monster) dmg *= w.backstab || 3; else { dmg = 9999; execution = true; } }
     v.hp -= dmg;
-    this.weaponHitSound(w.kind, dmg > 60);
-    this.blood.burst(hitPos, Math.min(120, 25 + dmg * 0.6), 2.6, dir, fy);
-    bloodFlash(0.25); addShake(0.3 + Math.min(0.5, dmg / 200));
-    if (v.hp <= 0) this.kill(v, execution);
-    else {
-      this.voice(v);
-      if (!v.monster || Math.random() < 0.3) {
-        if (v.state !== 'stagger') v.prevState = v.state === 'openingDoor' ? 'flee' : v.state;
-        v.state = 'stagger';
-        v.staggerT = 0.55;
-      }
-      if (v.aware < 1) this.alert(v);
-      v.bleed = (v.bleed || 0) + 3;
+    this.weaponHitSound(w.kind, dmg > 60 || crit);
+    this.blood.burst(hitPos, Math.min(170, (25 + Math.min(dmg, 150) * 0.6) * gore), 2.4 + gore * 0.7, dir, fy);
+    if (gore >= 1.2 || crit || w.gun) this.gore.splash(hitPos, dir, 0.35 * gore);
+    if (w.teeth && Math.random() < 0.7) this.gore.gibBurst(v.actor.boneWorld('Head'), dir, randi(2, 5), 2.6, ['tooth', 'tooth', 'meat']);
+    if (w.gun || w.kind === 'chop' && dmg > 70) this.gore.gibBurst(hitPos, dir, w.gun ? 5 : 2, 3, ['meat', 'meat', 'bone']);
+    bloodFlash(0.25); addShake(0.3 + Math.min(0.5, dmg / 200) + (crit ? 0.3 : 0));
+    if (crit && !execution) { log(pick([`SKULL CRACK. Something gives inside ${v.p.first}.`, `CRITICAL. ${v.p.first} hears it break.`, `A perfect hit. ${v.p.first} staggers.`]), 'gold'); this.game.timeScale = 0.5; this.later(() => this.game.timeScale = 1, 250); }
+    if (w.combo) { k.combo = Math.min(3, k.combo + 1); k.comboT = 1.6; this.weaponHud(); }
+    if (v.hp <= 0) { sw.killed.add(v); this.kill(v, execution, { crit, dir, near: v.pos.distanceTo(k.pos) }); return; }
+    this.voice(v);
+    v.bleed = (v.bleed || 0) + (w.bleed ?? 1) * (v.monster ? 0.4 : 1);
+    if (w.limb && !v.monster && Math.random() < w.limb) this.severArm(v, dir);
+    if (w.cripple) { if (!(v.slowT > 0)) this.say(v, pick(['MY LEG!', 'I can\'t... I can\'t run!', 'Oh god, it went through!']), 'alert'); v.slowT = Math.max(v.slowT || 0, w.cripple); }
+    if (!v.monster || Math.random() < (w.shock || w.pin ? 0.7 : 0.3)) {
+      if (v.state !== 'stagger') v.prevState = v.state === 'openingDoor' ? 'flee' : v.state;
+      v.state = 'stagger'; v.staggerT = w.pin || w.stagger || 0.55;
     }
+    if (w.knock) this.knockback(v, dir, w.knock * (v.monster ? 0.35 : 1));
+    if (v.aware < 1) this.alert(v);
+    if (w.shock) this.shockwave(hitPos, v.floor, w.shock, v);
   }
-  kill(v, execution) {
-    const k = this.k, w = k.weapon, j = this.job;
+  overkill(v, w, hitPos, dir) {
+    const fy = this.floorY[v.floor], gore = w.gore || 1, n = v.p.first;
+    this.weaponHitSound(w.kind, true);
+    this.blood.burst(hitPos, 70 * gore, 3.2, dir, fy);
+    this.gore.splash(hitPos, dir, 0.3 * gore);
+    if (v.overkill < 5) { v.overkill++; this.job.overkill++; }
+    const torsoGone = v.lost?.includes('Spine1');
+    const limbs = (torsoGone ? ['LeftLeg', 'RightLeg'] : ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head']).filter(l => !v.lost?.includes(l));
+    const r = Math.random();
+    if (w.gun) {
+      this.gore.gibBurst(hitPos, dir, 10, 4, ['meat', 'meat', 'organ', 'bone']); this.gore.splash(hitPos, dir, 1.5);
+      if (!v.gutted) this.spillGuts(v, dir, 2);
+      else if (limbs.length && r < 0.5) this.dismember(v, pick(limbs), dir, 4);
+      this.knockback(v, dir, 0.6);
+      log(`You put another shell into what's left of ${n}.`, 'red');
+    } else if (['chop', 'saw', 'slash'].includes(w.kind) && limbs.length && r < 0.6) {
+      const limb = pick(limbs); this.dismember(v, limb, dir, 2.2);
+      log(limb === 'Head' ? `${n}'s head comes away and rolls.` : `You hack a limb off what's left of ${n}.`, 'red');
+    } else if (w.kind === 'blunt' && limbs.includes('Head') && r < (w.headpop || 0.1) + 0.3) {
+      this.headpop(v, dir); log(pick(HEADPOP_TEXT).replaceAll('{n}', n), 'red');
+    } else if ((w.kind === 'stab' || w.guts) && !v.gutted && !torsoGone && r < 0.55) {
+      this.spillGuts(v, dir, 1); log(pick(GUTS_TEXT).replaceAll('{n}', n), 'red');
+    } else {
+      this.gore.gibBurst(hitPos, dir, randi(1, 3), 2.2, ['meat', 'meat', 'organ']);
+      log(pick(['You keep going.', 'Again.', 'And again.', 'It\'s not enough.', 'Wet. Red. Quiet.']), 'red');
+    }
+    addShake(0.25);
+  }
+  // ---- gore helpers
+  dismember(v, bone, dir, power = 2.5) {
+    if (v.lost?.includes(bone)) return;
+    const start = v.actor.boneWorld(bone);
+    v.lost = [...(v.lost || []), bone]; v.actor.hideBone(bone);
+    const fy = this.floorY[v.floor];
+    this.blood.spray(() => v.actor.boneWorld(bone), 2.2, 80, fy, () => new THREE.Vector3(rand(-1, 1), 0.8, rand(-1, 1)), 2.8);
+    this.blood.burst(start, 60, 3, dir, fy);
+    audio.play('bone_snap', { vol: 1 }); audio.play('squelching_4', { vol: 0.9, rate: rand(0.7, 0.9) });
+    this.spawnPart(v, bone, start, dir, power);
+  }
+  spawnPart(v, bone, start, dir, power) {
+    const job = this.job;
+    Actor.severed(v.p.model, v.height || 1.75, bone).then(part => {
+      if (!part) return;
+      if (this.job !== job) { part.actor.dispose(); return; }
+      if (this.parts.length >= 14) { const old = this.parts.shift(); old.actor.dispose(); this.gore.bodies.list = this.gore.bodies.list.filter(b => b !== old.body); }
+      part.root.position.copy(start); part.root.rotation.y = v.yaw;
+      this.group.add(part.root);
+      const vel = new THREE.Vector3(rand(-1, 1), rand(1.6, 3.2), rand(-1, 1)).addScaledVector(dir, power);
+      const body = this.gore.bodies.add(part.root, vel, part.radius, part.rest, () => { if (bone === 'Head') audio.play('clothing_thud', { vol: 0.5 }); });
+      this.parts.push({ actor: part.actor, body, floor: v.floor });
+    }).catch(e => console.warn('severed part', e));
+  }
+  disposeParts() { for (const p of this.parts || []) p.actor.dispose(); this.parts = []; this.gore?.bodies.clear(); }
+  severArm(v, dir) {
+    const limb = pick(['LeftForeArm', 'RightForeArm'].filter(l => !v.lost?.includes(l)));
+    if (!limb) return;
+    this.dismember(v, limb, dir, 2.5);
+    v.arch = { ...v.arch, melee: v.arch.melee * 0.5, courage: v.arch.courage * 0.3 };
+    v.bleed += 6;
+    if (limb === 'RightForeArm' && v.actor.weapon) { v.actor.setWeapon(null); v.disarmed = true; log(`${v.p.first}'s gun goes spinning away with the hand still holding it.`, 'red'); }
+    else log(`You take ${v.p.first}'s arm off at the elbow.`, 'red');
+    this.say(v, pick(['MY ARM! MY ARM!', 'OH GOD MY HAND!', 'AAAAAAAAAH!', 'IT\'S GONE! IT\'S GONE!']), 'alert');
+  }
+  headpop(v, dir) {
+    const fy = this.floorY[v.floor], p = v.actor.boneWorld('Head');
+    v.actor.hideBone('Head'); v.lost = [...(v.lost || []), 'Head'];
+    this.gore.gibBurst(p, dir, 12, 3.4, ['bone', 'bone', 'brain', 'brain', 'meat']);
+    this.gore.gibBurst(p, dir, 5, 2.6, ['tooth']);
+    this.blood.burst(p, 180, 4.5, dir, fy); this.gore.splash(p, dir, 1.3);
+    this.blood.spray(() => v.actor.boneWorld('Neck'), 2.5, 90, fy, () => new THREE.Vector3(rand(-0.5, 0.5), 1.4, rand(-0.5, 0.5)), 3);
+    audio.play('crunch_splat', { vol: 1, rate: 0.8 }); audio.play('bone_snap', { vol: 0.9 }); audio.play('squelching_4', { vol: 0.8 });
+    addShake(0.7); bloodFlash(0.5);
+  }
+  spillGuts(v, dir, ropes = 1) {
+    v.gutted = true;
+    const fy = this.floorY[v.floor], anchor = () => v.actor.boneWorld('Spine');
+    const p = anchor();
+    for (let i = 0; i < ropes; i++) this.gore.guts.spawn(p.clone().addScaledVector(dir, 0.12), dir.clone().setY(0.2), i === 0 ? anchor : null);
+    this.gore.gibBurst(p, dir, 4 + ropes * 2, 2.2, ['organ', 'organ', 'meat']);
+    this.blood.burst(p, 90, 2.2, dir, fy);
+    audio.play('squelching_2', { vol: 0.9, rate: 0.75 }); audio.play('squelching_3', { vol: 0.7, rate: 0.6 });
+  }
+  bisect(v, dir) {
+    const fy = this.floorY[v.floor], start = v.actor.boneWorld('Spine1');
+    v.actor.hideBone('Spine1'); v.lost = [...(v.lost || []), 'Spine1']; v.gutted = true;
+    this.spawnPart(v, 'Spine1', start, dir, 2.6);
+    const waist = () => v.actor.boneWorld('Spine');
+    this.gore.guts.spawn(start.clone(), dir, waist); this.gore.guts.spawn(start.clone(), dir.clone().negate().setY(0.3), null);
+    this.gore.gibBurst(start, dir, 10, 3, ['organ', 'meat', 'meat', 'bone']);
+    this.blood.burst(start, 200, 4, dir, fy); this.gore.splash(start, dir, 1.5);
+    this.blood.spray(waist, 3, 90, fy, () => new THREE.Vector3(rand(-1, 1), 1, rand(-1, 1)), 2.6);
+    audio.play('crunch_splat_2', { vol: 1, rate: 0.7 }); audio.play('squelching_4', { vol: 1, rate: 0.6 });
+  }
+  knockback(v, dir, dist) { const l = Math.hypot(dir.x, dir.z) || 1; v.kb = { x: dir.x / l, z: dir.z / l, left: dist }; }
+  applyKnockback(v, dt) {
+    const kb = v.kb, grid = this.nav[v.floor], step = Math.min(kb.left, dt * 7);
+    const nx = v.pos.x + kb.x * step, nz = v.pos.z + kb.z * step;
+    const [i, j] = grid.cellOf(nx, nz);
+    kb.left -= step;
+    if (grid.ok(i, j) || v.state === 'dead' && !grid.solid(i, j)) { v.pos.x = nx; v.pos.z = nz; }
+    else { // slammed into something
+      if (step > 0.05) { audio.play('harsh_thud', { vol: 0.5, rate: 1.3 }); this.blood.burst(v.actor.boneWorld('Spine2'), 30, 3.5, new THREE.Vector3(kb.x, 0.2, kb.z), this.floorY[v.floor]); }
+      kb.left = 0;
+    }
+    if (kb.left <= 0) v.kb = null;
+  }
+  shockwave(p, floor, radius, except) {
+    let n = 0;
+    for (const o of this.victims) {
+      if (o === except || o.state === 'dead' || o.state === 'escaped' || o.floor !== floor) continue;
+      if (o.pos.distanceTo(p) > radius + 1) continue;
+      n++;
+      if (!o.monster) { if (o.state !== 'stagger') o.prevState = o.state; o.state = 'stagger'; o.staggerT = 0.7; }
+      this.knockback(o, o.pos.clone().sub(p).setY(0).normalize(), 0.5);
+      if (o.aware < 1) this.alert(o);
+    }
+    addShake(0.5);
+    audio.play('harsh_thud', { vol: 0.6, rate: 0.6 });
+    if (n) log('The floor jumps. Everyone nearby loses their footing.', 'grey');
+  }
+  pool(v, gore = 1) {
+    this.later(() => {
+      if (v.state !== 'dead') return;
+      const h = v.actor.boneWorld('Hips'), y = this.gore.surfaceY(h.x, h.y + 0.25, h.z);
+      this.gore.decals.pool(new THREE.Vector3(h.x, y, h.z), rand(0.55, 0.85) * Math.sqrt(gore), rand(7, 12));
+    }, 650);
+  }
+  kill(v, execution, info = {}, cause = 'weapon') {
+    const k = this.k, j = this.job, w = cause === 'weapon' ? k.weapon : null;
     const wasAsleep = v.act === 'sleep' || v.act === 'bath';
-    v.state = 'dead'; v.deadT = 0; v.faceDown = Math.random() < 0.5; v.splay = rand(0.6, 1.6); v.twist = rand(-0.5, 0.5);
+    v.state = 'dead'; v.deadT = 0; v.faceDown = Math.random() < 0.5; v.splay = rand(0.6, 1.6); v.twist = rand(-0.5, 0.5); v.bleed = 0;
     if (wasAsleep) { v.deadInBed = true; }
     else v.act = 'stand';
-    const fy = this.floorY[v.floor];
-    const decap = w.decap && Math.random() < (execution ? w.decap + 0.2 : w.decap);
-    let text = execution ? pick(STEALTH_TEXT) + ' ' + pick(KILL_TEXT[w.kind] || KILL_TEXT.stab) : pick(KILL_TEXT[w.kind] || KILL_TEXT.stab);
-    if (decap) {
-      v.actor.hideBone('Head'); v.lost = ['Head'];
-      text = pick(DECAP_TEXT);
-      this.blood.spray(() => v.actor.boneWorld('Neck'), 2.8, 90, fy, () => new THREE.Vector3(rand(-0.4, 0.4), 1.6, rand(-0.4, 0.4)));
-      audio.play('bone_snap', { vol: 1 }); audio.play('squelching_4', { vol: 1, rate: 0.8 });
+    const fy = this.floorY[v.floor], gore = w?.gore || 1, n = v.p.first;
+    const dir = info.dir || new THREE.Vector3(-Math.sin(v.yaw), 0.3, -Math.cos(v.yaw)).normalize();
+    let text;
+    if (!w) text = pick(BLEED_TEXT);
+    else {
+      const lines = w.kills && Math.random() < 0.65 ? w.kills : KILL_TEXT[w.kind] || KILL_TEXT.stab;
+      text = execution ? pick(STEALTH_TEXT) + ' ' + pick(lines) : pick(lines);
+      const decapChance = !w.decap ? 0 : execution && w.execDecap ? 1 : execution ? w.decap + 0.2 : w.decap;
+      const popChance = (w.headpop || 0) + (info.crit ? 0.35 : 0);
+      let special = false;
+      if (w.bisect && Math.random() < w.bisect && !(execution && w.execDecap)) { this.bisect(v, dir); text = pick(BISECT_TEXT); special = true; }
+      else if (Math.random() < decapChance) {
+        const neck = v.actor.boneWorld('Head');
+        v.actor.hideBone('Head'); v.lost = [...(v.lost || []), 'Head'];
+        text = pick(DECAP_TEXT); special = true;
+        this.spawnPart(v, 'Head', neck, dir, 2.4);
+        this.blood.spray(() => v.actor.boneWorld('Neck'), 3.2, 100, fy, () => new THREE.Vector3(rand(-0.4, 0.4), 1.6, rand(-0.4, 0.4)), 3.4);
+        this.gore.splash(neck, dir, 0.8);
+        audio.play('bone_snap', { vol: 1 }); audio.play('squelching_4', { vol: 1, rate: 0.8 });
+      } else if (popChance && Math.random() < popChance * (w.gun ? (info.near < 2.5 ? 1 : 0.25) : 1)) { this.headpop(v, dir); text = pick(HEADPOP_TEXT); special = true; }
+      if (w.guts && !v.gutted && Math.random() < w.guts) {
+        this.spillGuts(v, dir, w.gun ? 3 : 1);
+        if (!w.gun && !special) text += ' ' + pick(GUTS_TEXT);
+      }
+      if (w.gun) { this.gore.gibBurst(v.actor.boneWorld('Spine2'), dir, 14, 4.5); this.gore.splash(v.actor.boneWorld('Spine2'), dir, 2.4); }
+      if (w.knock && !wasAsleep) this.knockback(v, dir, w.knock * (w.gun ? 1.2 : 0.6));
+      if (w.combo && k.combo >= 2) text += ` FLOW x${k.combo + 1}.`;
     }
-    this.blood.burst(v.actor.boneWorld('Spine2'), 160, 3.4, null, fy);
-    this.blood.spray(() => v.actor.boneWorld('Hips'), 2.0, 40, fy, () => new THREE.Vector3(rand(-1.5, 1.5), 0.2, rand(-1.5, 1.5)));
-    if (!wasAsleep) this.voice(v, 1);
-    log(text.replaceAll('{n}', v.p.first), 'red');
+    this.blood.burst(v.actor.boneWorld('Spine2'), 160 * gore, 3.4, null, fy);
+    this.blood.spray(() => v.actor.boneWorld('Hips'), 2.0, 40 * gore, fy, () => new THREE.Vector3(rand(-1.5, 1.5), 0.2, rand(-1.5, 1.5)));
+    this.pool(v, gore);
+    if (!wasAsleep && !(execution && w?.quiet)) this.voice(v, 1);
+    log(text.replaceAll('{n}', n), 'red');
     j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget });
     if (v.isTarget) {
       j.killedTarget = true;
@@ -504,7 +719,7 @@ export class House {
     if (this.ready) {
       this.updateKiller(dt);
       for (const v of this.victims) this.updateVictim(v, dt);
-      this.blood.update(dt);
+      this.gore.update(dt);
       if (this.policeT >= 0 && !this.copsArrived) {
         this.policeT -= dt;
         setHud('hud-timer', `POLICE ${Math.floor(this.policeT / 60)}:${String(Math.max(0, Math.floor(this.policeT % 60))).padStart(2, '0')}`);
@@ -543,13 +758,16 @@ export class House {
   updateKiller(dt) {
     const k = this.k, w = k.weapon;
     if (k.dead) { k.deadT += dt; k.actor.animate(dt, 'dead', { deadT: k.deadT, faceDown: true, splay: 1.2 }); this.place(k); return; }
+    if (k.reloadT > 0 && (k.reloadT -= dt) <= 0) { k.shells = w.shells; audio.play('weapon_equip', { vol: 0.7, rate: 0.8 }); this.weaponHud(); }
+    if (k.comboT > 0 && (k.comboT -= dt) <= 0) { k.combo = 0; this.weaponHud(); }
+    if (k.weaponBlood > 0.25 && Math.random() < dt * 3 * k.weaponBlood) this.blood.burst(k.actor.weaponTip(), 1, 0.15, null, this.floorY[k.floor]);
     const run = k.run || this.game.touch.running || this.game.keys.has('ShiftLeft');
     const speed = (run ? 4.2 : 2.3) * (save.has('hooves') ? 1.25 : 1);
     if (k.swing) {
       const sw = k.swing; sw.t += dt;
       const v = sw.target; if (v) k.yaw = angleLerp(k.yaw, Math.atan2(v.pos.x - k.pos.x, v.pos.z - k.pos.z), 1 - Math.exp(-dt * 14));
-      if (!sw.done && sw.t >= sw.dur * sw.hitAt) { sw.done = true; this.resolveHit(); }
-      k.actor.animate(dt, 'attack', { k: sw.t / sw.dur, kind: w.kind });
+      while (sw.n < sw.hits.length && sw.t >= sw.dur * sw.hits[sw.n]) { sw.n++; this.resolveHit(); }
+      k.actor.animate(dt, 'attack', { k: sw.t / sw.dur, kind: w.kind, anim: w.anim });
       if (sw.t >= sw.dur) { k.swing = null; k.state = 'idle'; if (v && v.state === 'dead' && v.overkill === 0 && v === k.target) k.target = null; }
       this.place(k); return;
     }
@@ -579,6 +797,10 @@ export class House {
     // footsteps & bells (noise)
     if (moving) {
       k.stepT -= dt;
+      if (k.stepT <= 0) {
+        if (this.gore.decals.inPool(k.pos.x, k.pos.z)) { if (!k.bloodyFeet) log('Your hooves squelch through the blood.', 'grey'); k.bloodyFeet = 16; }
+        if (k.bloodyFeet > 0) { k.bloodyFeet--; k.footLeft = !k.footLeft; this.gore.decals.footprint(new THREE.Vector3(k.pos.x, this.gore.surfaceY(k.pos.x, this.floorY[k.floor] + 0.3, k.pos.z), k.pos.z), k.yaw, k.footLeft); }
+      }
       if (k.stepT <= 0) { k.stepT = run ? 0.3 : 0.5; audio.play('foley_footstep_vinyl_' + randi(1, 4), { vol: run ? 0.35 : 0.18, rate: 0.75 }); this.noise(k.pos, k.floor, (run ? 7 : 2.8) * (save.has('muffler') ? 0.5 : 1)); }
       if (!save.has('muffler')) { k.bellT -= dt; if (k.bellT <= 0) { k.bellT = rand(2.5, 5); audio.play(pick(['jingle_bells_1', 'jingle_bells_2']), { vol: 0.12, rate: 0.8, dur: 1.2 }); } }
     }
@@ -594,13 +816,25 @@ export class House {
     if (v.state === 'escaped') return;
     v.t += dt; v.lineT -= dt;
     const fy = this.floorY[v.floor];
+    if (v.kb && !v.deadInBed) this.applyKnockback(v, dt);
     if (v.state === 'dead') {
       v.deadT += dt;
       if (v.deadInBed) { v.actor.animate(dt, v.poi.act, { lift: v.poi.lift }); v.actor.root.position.set(v.poi.p.x, fy, v.poi.p.z); v.actor.root.rotation.y = v.poi.yaw; }
       else { v.actor.animate(dt, 'dead', { deadT: v.deadT, faceDown: v.faceDown, splay: v.splay, twist: v.twist }); this.place(v); }
       return;
     }
-    if (v.bleed > 0 && Math.random() < dt * v.bleed) this.blood.burst(v.actor.boneWorld('Hips'), 2, 0.5, null, fy);
+    if (v.bleed > 0) {
+      v.bleed = Math.max(0, v.bleed - dt * 0.5);
+      v.hp -= v.bleed * 0.8 * dt;
+      if (Math.random() < dt * v.bleed) this.blood.burst(v.actor.boneWorld('Hips'), 2, 0.5, null, fy);
+      if (v.bleed > 1.5 && (v.dripT = (v.dripT || 0) - dt) <= 0) {
+        v.dripT = rand(0.2, 0.5) * 6 / (v.bleed + 2);
+        const h = v.actor.boneWorld('Hips');
+        this.gore.decals.splat(new THREE.Vector3(h.x + rand(-0.15, 0.15), this.gore.surfaceY(h.x, h.y, h.z), h.z + rand(-0.15, 0.15)), new THREE.Vector3(0, 1, 0), rand(0.04, 0.11));
+      }
+      if (v.hp <= 0) { this.kill(v, false, {}, 'bleed'); return; }
+    }
+    if (v.slowT > 0) v.slowT -= dt;
     // perception
     if ((v.perT = (v.perT || 0) - dt) <= 0) {
       v.perT = 0.2;
@@ -614,7 +848,7 @@ export class House {
       }
     }
     let anim = 'idle', animOpts = {};
-    const walkSpeed = 1.25, runSpeed = v.arch.speed;
+    const hobble = v.slowT > 0 ? 0.5 : 1, walkSpeed = 1.25 * hobble, runSpeed = v.arch.speed * hobble;
     switch (v.state) {
       case 'idle': {
         if (v.act === 'sit' || v.act === 'sleep' || v.act === 'bath') { anim = v.act; animOpts = { lift: v.poi.lift }; v.pos.copy(v.poi.p); v.yaw = v.poi.yaw; }
@@ -682,7 +916,7 @@ export class House {
         if (k.dead) { anim = 'idle'; break; }
         const d = k.floor === v.floor ? v.pos.distanceTo(k.pos) : 99;
         const face = Math.atan2(k.pos.x - v.pos.x, k.pos.z - v.pos.z);
-        if (v.arch.armed) {
+        if (v.arch.armed && !v.disarmed) {
           const see = d < 11 && k.floor === v.floor && this.nav[v.floor].los(v.pos.x, v.pos.z, k.pos.x, k.pos.z);
           if (see && d > 1.6) {
             v.path = []; v.goal = null; anim = 'aim'; v.yaw = angleLerp(v.yaw, face, dt * 8);

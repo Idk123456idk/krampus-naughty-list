@@ -1,4 +1,4 @@
-// Driving section: the only non point-and-click part. Drive the van to the victim's house (and away again).
+// Driving section: the only non point-and-click part. Drive the van across Frostmill County to the victim's house (and away again).
 import * as THREE from 'three';
 import { loadGLB, cloneScene, clamp, lerp, angleLerp, pick, rand } from './assets.js';
 import { audio } from './audio.js';
@@ -7,61 +7,73 @@ import { Snow } from './fx.js';
 import { $, hud, setHud, log, screen, esc } from './ui.js';
 import { fullName } from './list.js';
 import { Actor } from './actor.js';
-import { WEAPONS } from './data.js';
+import { WEAPONS, CARS, perks } from './data.js';
 import { buildVillage } from './village.js';
 import { outsideEntry } from './interior.js';
+import { pickLock } from './lockpick.js';
 
-const BOUNDS = { x0: -155, x1: 155, z0: -155, z1: 155 };
+const CAR_R = 1.15, CAR_OFF = 1.5;      // a car is two circles, front and back
+const MAP_R = 95, MAP_M = 260;           // minimap radius in px, metres shown to the rim
 
 class Car {
   constructor(obj) {
-    this.obj = obj; this.pos = new THREE.Vector3(); this.heading = 0; this.speed = 0; this.steer = 0;
+    this.obj = obj; this.pos = new THREE.Vector3(); this.heading = 0; this.speed = 0; this.steer = 0; this.spin = 0;
   }
   fwd(out = new THREE.Vector3()) { return out.set(Math.sin(this.heading), 0, Math.cos(this.heading)); }
   sync() { this.obj.position.copy(this.pos); this.obj.rotation.y = this.heading; }
 }
 
 export class Drive {
-  constructor(game) { this.game = game; this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 260); this.ray = new THREE.Raycaster(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); }
+  constructor(game) { this.game = game; this.camera = new THREE.PerspectiveCamera(62, 1, 0.1, 140); this.ray = new THREE.Raycaster(); this.ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0); this.cops = []; }
   async setup() {
     const g = this.game;
     const village = await buildVillage(g.world.village);
     this.scene = village.scene;
     this.colliders = village.colliders;
     this.roads = village.roads;
+    this.roadGrid = village.roadGrid;
+    this.surface = village.surface;
     this.terrain = village.terrain;
+    const half = g.world.village.terrain.width / 2 - 40;
+    this.bounds = { x0: -half, x1: half, z0: -half, z1: half };
     this.group = new THREE.Group();
     this.group.add(new THREE.HemisphereLight(0x7080b0, 0x101018, 0.9));
     const moon = new THREE.DirectionalLight(0x8899dd, 0.9); moon.position.set(-40, 80, 30); this.group.add(moon);
     this.lamps = village.lamps;
     this.lampLights = [];
     for (let i = 0; i < 8; i++) { const l = new THREE.PointLight(0xffc070, 110, 32, 1.5); this.group.add(l); this.lampLights.push(l); }
-    this.head = new THREE.SpotLight(0xfff2cc, 120, 45, 0.55, 0.5, 1.2); this.headTarget = new THREE.Object3D();
+    this.head = new THREE.SpotLight(0xfff2cc, 120, 50, 0.55, 0.5, 1.2); this.headTarget = new THREE.Object3D();
     this.group.add(this.head, this.headTarget); this.head.target = this.headTarget;
     this.beacon = new THREE.PointLight(0xff1010, 80, 30, 1.2); this.group.add(this.beacon);
     this.snow = new Snow(this.group, 2600);
+    this.smoke = this.makeSmoke(); this.group.add(this.smoke.points);
+    this.sirens = [];
+    for (let i = 0; i < 5; i++) { const s = new THREE.PointLight(0xff0000, 0, 20, 1.4); this.group.add(s); this.sirens.push(s); }
     // The map marks spots for decorations beside the streets.
     try {
-      const xm = (await loadGLB('assets/xmas/christmas_props.glb')).scene;
-      const find = (re) => { const r = []; xm.traverse(o => { if (re.test(o.name) && o.parent === xm) r.push(o); }); if (!r.length) xm.traverse(o => { if (re.test(o.name) && !r.some(p => p.getObjectById(o.id))) r.push(o); }); return r; };
-      const tree = (await loadGLB('assets/xmas/xmastree.glb')).scene;
-      const props = {
-        'Christmas Tree': { models: [tree], height: 2.2 },
-        Snowman: { models: find(/^Snowman/i), height: 1.6 },
-        Gifts: { models: find(/^Gift/i), height: 0.6 },
-      };
-      for (const { tag, name, position } of g.world.village.records) {
-        if (tag !== 'decoration') continue;
-        const prop = props[name];
-        if (!prop?.models?.length) continue;
-        const o = cloneScene(pick(prop.models)); o.position.set(0, 0, 0);
-        const b = new THREE.Box3().setFromObject(o); const h = b.max.y - b.min.y || 1;
-        o.scale.setScalar(prop.height / h);
-        o.position.fromArray(position); o.rotation.y = rand(0, 6);
-        this.group.add(o);
+      const deco = g.world.village.records.filter(r => r.tag === 'decoration');
+      if (deco.length) {
+        const xm = (await loadGLB('assets/xmas/christmas_props.glb')).scene;
+        const find = (re) => { const r = []; xm.traverse(o => { if (re.test(o.name) && o.parent === xm) r.push(o); }); if (!r.length) xm.traverse(o => { if (re.test(o.name) && !r.some(p => p.getObjectById(o.id))) r.push(o); }); return r; };
+        const tree = (await loadGLB('assets/xmas/xmastree.glb')).scene;
+        const props = {
+          'Christmas Tree': { models: [tree], height: 2.2 },
+          Snowman: { models: find(/^Snowman/i), height: 1.6 },
+          Gifts: { models: find(/^Gift/i), height: 0.6 },
+        };
+        for (const { name, position } of deco) {
+          const prop = props[name];
+          if (!prop?.models?.length) continue;
+          const o = cloneScene(pick(prop.models)); o.position.set(0, 0, 0);
+          const b = new THREE.Box3().setFromObject(o); const h = b.max.y - b.min.y || 1;
+          o.scale.setScalar(prop.height / h);
+          o.position.fromArray(position); o.rotation.y = rand(0, 6);
+          this.group.add(o);
+        }
       }
     } catch (e) { console.warn(e); }
     this.field = this.makeField(); this.group.add(this.field.root);
+    this.makeMinimap();
   }
   // ---- red parking field in front of the target's house ---------------------------
   makeField() {
@@ -103,13 +115,109 @@ export class Drive {
     const s = 4.7 / len; o.scale.setScalar(s); o.position.y = -b.min.y * s;
     const w = new THREE.Group(); w.add(o); return w;
   }
+  // ---- engine smoke from a beaten-up van ------------------------------------------------
+  makeSmoke() {
+    const n = 70, pos = new Float32Array(n * 3).fill(-999), geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const points = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0x3a3a3e, size: 1.4, transparent: true, opacity: 0.55, depthWrite: false }));
+    points.frustumCulled = false;
+    return { points, pos, vel: new Float32Array(n * 3), life: new Float32Array(n), n, next: 0, acc: 0 };
+  }
+  updateSmoke(dt) {
+    const S = this.smoke, dmg = this.damage, car = this.car;
+    S.acc += dt * (dmg > 0.35 ? (dmg - 0.3) * 40 : 0);
+    const f = car.fwd();
+    while (S.acc > 1) {
+      S.acc -= 1; const i = S.next++ % S.n;
+      S.pos[i * 3] = car.pos.x + f.x * 1.9 + rand(-0.3, 0.3); S.pos[i * 3 + 1] = car.pos.y + 1.1; S.pos[i * 3 + 2] = car.pos.z + f.z * 1.9 + rand(-0.3, 0.3);
+      S.vel[i * 3] = rand(-0.4, 0.4) - f.x * car.speed * 0.3; S.vel[i * 3 + 1] = rand(1, 2); S.vel[i * 3 + 2] = rand(-0.4, 0.4) - f.z * car.speed * 0.3;
+      S.life[i] = rand(1.2, 2.2);
+    }
+    for (let i = 0; i < S.n; i++) {
+      if (S.life[i] <= 0) continue;
+      S.life[i] -= dt;
+      if (S.life[i] <= 0) { S.pos[i * 3 + 1] = -999; continue; }
+      for (let k = 0; k < 3; k++) S.pos[i * 3 + k] += S.vel[i * 3 + k] * dt;
+    }
+    S.points.material.color.setHex(dmg >= 1 ? 0x18181a : 0x3a3a3e);
+    S.points.geometry.attributes.position.needsUpdate = true;
+  }
+  // ---- minimap ----------------------------------------------------------------------
+  makeMinimap() {
+    const V = this.game.world.village, half = V.terrain.width / 2, k = 0.5;
+    const c = document.createElement('canvas'); c.width = c.height = Math.ceil(V.terrain.width * k);
+    const x = c.getContext('2d');
+    x.fillStyle = '#0d1612'; x.fillRect(0, 0, c.width, c.height);
+    const t = V.terrain, N = t.columns + 1, st = t.width / t.columns;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const h = t.heights[j * N + i]; if (h < 1) continue;
+      x.fillStyle = `rgba(150,160,175,${Math.min(0.55, h / 40)})`;
+      x.beginPath(); x.arc(i * st * k, j * st * k, st * k * 0.75, 0, Math.PI * 2); x.fill();
+    }
+    x.fillStyle = '#8a8478';
+    for (const b of this.roadGrid.all) x.fillRect((b.x0 + half) * k, (b.z0 + half) * k, (b.x1 - b.x0) * k + 0.5, (b.z1 - b.z0) * k + 0.5);
+    x.fillStyle = '#5a2424';
+    for (const h of V.houses) x.fillRect((h.pos[0] + half) * k - 2.5, (h.pos[2] + half) * k - 2.5, 5, 5);
+    // town names
+    const towns = new Map();
+    for (const h of V.houses) if (h.town) { const a = towns.get(h.town) || [0, 0, 0]; a[0] += h.pos[0]; a[1] += h.pos[2]; a[2]++; towns.set(h.town, a); }
+    x.font = 'bold 13px monospace'; x.textAlign = 'center'; x.fillStyle = 'rgba(220,200,170,.8)';
+    for (const [name, [sx, sz, n]] of towns) x.fillText(name.toUpperCase(), (sx / n + half) * k, (sz / n + half) * k - 40 * k);
+    this.mini = { canvas: $('minimap'), img: c, k, half };
+  }
+  drawMinimap(me, look) {
+    const M = this.mini, el = M.canvas; if (!el) return;
+    const ctx = el.getContext('2d'), s = MAP_R / MAP_M, fx = look.x, fz = look.z, h = M.half, mk = M.k;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, el.width, el.height);
+    ctx.save(); ctx.beginPath(); ctx.arc(MAP_R, MAP_R, MAP_R, 0, Math.PI * 2); ctx.clip();
+    // world (X, Z) -> screen: x = R + s*(-(X-px)*fz + (Z-pz)*fx), y = R - s*((X-px)*fx + (Z-pz)*fz); image pixel u = (X+h)*mk
+    const a = -fz * s / mk, c = fx * s / mk, b = -fx * s / mk, d = -fz * s / mk;
+    const e = MAP_R + s * (-fz * (-h - me.x) + fx * (-h - me.z)), f = MAP_R - s * (fx * (-h - me.x) + fz * (-h - me.z));
+    ctx.setTransform(a, b, c, d, e, f); ctx.imageSmoothingEnabled = false; ctx.drawImage(M.img, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    const toScreen = (X, Z) => { const dx = X - me.x, dz = Z - me.z; return [MAP_R + s * (-dx * fz + dz * fx), MAP_R - s * (dx * fx + dz * fz)]; };
+    const marker = (X, Z, col, r = 5, ring = false) => {
+      let [x, y] = toScreen(X, Z); const dx = x - MAP_R, dy = y - MAP_R, l = Math.hypot(dx, dy);
+      if (l > MAP_R - 7) { x = MAP_R + dx / l * (MAP_R - 7); y = MAP_R + dy / l * (MAP_R - 7); }
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+      if (ring) { ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, r + 3 + (performance.now() / 120 % 6), 0, Math.PI * 2); ctx.stroke(); }
+    };
+    if (this.dir === 'to') marker(this.house.x, this.house.z, '#ff2020', 5, true);
+    else marker(this.dest.x, this.dest.z, '#7fd0ff', 5, true);
+    if (this.foot) marker(this.car.pos.x, this.car.pos.z, '#cccccc', 3.5);
+    const blink = Math.floor(performance.now() / 180) % 2;
+    for (const cop of this.cops) marker(cop.car.pos.x, cop.car.pos.z, blink ? '#ff3030' : '#3060ff', 4);
+    ctx.restore();
+    // you
+    const hd = this.foot ? this.foot.yaw : this.car.heading, ang = Math.atan2(Math.sin(hd), Math.cos(hd)) - Math.atan2(fx, fz);
+    ctx.translate(MAP_R, MAP_R); ctx.rotate(-ang);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(5, 6); ctx.lineTo(0, 3); ctx.lineTo(-5, 6); ctx.closePath(); ctx.fill();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+  // ---- van damage -------------------------------------------------------------------
+  get damage() { return save.data.carDamage || 0; }
+  damageCar(hp, why) {
+    if (hp <= 0) return;
+    const def = CARS.find(c => c.id === save.data.car) || CARS[0];
+    const before = this.damage;
+    save.data.carDamage = Math.min(1, before + hp / def.armor * (save.has('plating') ? 0.5 : 1));
+    this.jolt = Math.min(1, (this.jolt || 0) + hp / 30);
+    if (before < 0.5 && this.damage >= 0.5) log('Steam pours out from under the hood.', 'red');
+    if (before < 1 && this.damage >= 1) { log('The engine coughs and dies down to a crawl. The van is wrecked.', 'red'); audio.play('synth_error', { vol: 0.5 }); }
+    else if (why && hp > 8) log(why, 'grey');
+  }
+  maxSpeed() {
+    const def = CARS.find(c => c.id === save.data.car) || CARS[0];
+    if (this.damage >= 1) return 5;
+    return (save.has('chains') ? 26 : 20) * (def.speed || 1) * (1 - 0.45 * this.damage);
+  }
   async enter(dir) {
     if (!this.group) await this.setup();
     const g = this.game, job = g.job;
-    this.dir = dir; this.done = false; this.arrived = false; this.bustT = 0; this.busy = false;
+    this.dir = dir; this.done = false; this.arrived = false; this.bustT = 0; this.busy = false; this.jolt = 0;
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
     this.scene.add(this.group);
-    this.scene.fog = new THREE.Fog(0x0b0e1a, 12, 110); this.scene.background = new THREE.Color(0x0b0e1a);
+    this.scene.fog = new THREE.Fog(0x0b0e1a, 14, 135); this.scene.background = new THREE.Color(0x0b0e1a);
     if (this.car) this.group.remove(this.car.obj);
     this.car = new Car(await this.loadCar(save.data.car)); this.group.add(this.car.obj);
     const house = g.world.houses[job.def.house];
@@ -121,17 +229,16 @@ export class Drive {
     this.car.speed = 0; this.car.sync();
     this.beacon.visible = dir === 'to';
     this.beacon.position.set(this.house.x, 7, this.house.z);
-    // police chase on the way home if witnesses escaped / the cops were called
-    if (this.police) { this.group.remove(this.police.obj); this.police = null; }
+    // police on the way home if witnesses escaped / the cops were called; more of them the worse it went
+    for (const c of this.cops) this.group.remove(c.car.obj);
+    this.cops = []; this.copWave = 0; this.copWaveT = -1;
     if (dir === 'home' && (job.heat || job.escaped.length)) {
-      this.police = new Car(await this.loadCar('Car5_Police')); this.group.add(this.police.obj);
-      const back = this.car.fwd().multiplyScalar(-35);
-      this.police.pos.copy(this.car.pos).add(back); this.police.heading = this.car.heading; this.police.sync();
-      this.siren = new THREE.PointLight(0xff0000, 40, 18, 1.4); this.police.obj.add(this.siren); this.siren.position.set(0, 2.2, 0);
-      log('Sirens. Someone talked. LOSE THEM - get back to the edge of town.', 'blue');
+      this.rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
+      await this.copsWave(true);
+      log('Sirens. Someone talked. LOSE THEM - get back to the county line.', 'blue');
     }
-    hud(true); $('hud-arrow').style.display = 'block';
-    setHud('hud-objective', dir === 'to' ? `${g.world.village.name} · ${job.def.address} - ${fullName(job.def)}` : 'Get out of the neighbourhood');
+    hud(true); $('hud-arrow').style.display = 'block'; $('hud-van').style.display = 'block'; $('minimap').style.display = 'block';
+    setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : `Get back to the ${g.world.village.startName || 'county line'}`);
     setHud('hud-coal', String(save.data.coal)); setHud('hud-timer', ''); $('hud-hp').style.display = 'none'; setHud('hud-weapon', '');
     this.carHelp();
     $('hud-help').style.whiteSpace = 'pre';
@@ -142,12 +249,114 @@ export class Drive {
     audio.playMusic('drive', 0.35);
     this.camPos = this.car.pos.clone().add(this.car.fwd().multiplyScalar(-9)).add(new THREE.Vector3(0, 4, 0));
     if (dir === 'to') log(`${fullName(job.def)}. ${job.def.address}. ${job.def.sin}`, 'red');
+    if (this.damage >= 1) log('The van is wrecked. Repair it at the lair before the next job - it barely crawls.', 'red');
     // walked here? then you come out of the house on foot and have to get back to the van
     if (dir === 'home' && job.parked.foot) {
       audio.stopLoop('engine');
       await this.getOut();
       if (this.foot) { this.foot.pos.copy(outsideEntry(house, job.exitEntry || job.entry || 'front')); this.collideFoot(this.foot.pos); this.camPos.copy(this.foot.pos).add(new THREE.Vector3(0, 8.5, 7.5)); }
       log('The van is where you left it. Get back to it.', 'red');
+    }
+  }
+  // ---- police cruisers ---------------------------------------------------------------
+  async copsWave(first = false) {
+    const wave = this.copWave++, rep = this.rep || 0, job = this.game.job;
+    this.copWaveT = Math.max(16, 30 - wave * 3);
+    const want = first ? 1 + (job.escaped.length > 1 ? 1 : 0) + (rep > 0.6 ? 1 : 0) : 1 + (wave >= 3 ? 1 : 0);
+    const cap = Math.min(5, 3 + Math.round(rep * 2));
+    const me = this.foot ? this.foot.pos : this.car.pos;
+    let added = 0;
+    for (let i = 0; i < want && this.cops.length < cap; i++) {
+      const car = new Car(await this.loadCar('Car5_Police'));
+      if (this.game.mode !== this || this.done) return;
+      let spot = null;
+      if (first && i === 0) {
+        // the first cruiser is already behind you, on the road
+        const back = this.car.fwd().multiplyScalar(-38).add(this.car.pos);
+        spot = this.nearestRoad(back.x, back.z, 40);
+      }
+      if (!spot) {
+        const far = this.roadGrid.all.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 110 && d < 230; });
+        spot = far.length ? pick(far) : pick(this.roadGrid.all);
+      }
+      car.pos.set(spot.x, this.surface(spot.x, spot.z), spot.z);
+      car.heading = Math.atan2(me.x - spot.x, me.z - spot.z);
+      car.sync(); this.group.add(car.obj);
+      this.cops.push({ car, wave, path: [], repathT: 0, stuckT: 0, revT: 0, light: this.sirens[this.cops.length] });
+      added++;
+    }
+    if (!first && added) { log(wave >= 2 ? 'More cruisers on the radio. They are boxing you in.' : 'Another cruiser joins the chase.', 'blue'); audio.play('synth_warning', { vol: 0.4 }); }
+  }
+  nearestRoad(x, z, r = 60) {
+    let best = null, bd = Infinity;
+    for (const b of this.roadGrid.query(x, z, r)) { const d = (b.x - x) ** 2 + (b.z - z) ** 2; if (d < bd) { bd = d; best = b; } }
+    return best;
+  }
+  // breadth-first search over the road pieces
+  roadPath(from, to) {
+    const a = this.nearestRoad(from.x, from.z), b = this.nearestRoad(to.x, to.z);
+    if (!a || !b) return [];
+    const prev = new Map([[a, null]]), q = [a];
+    for (let i = 0; i < q.length && !prev.has(b); i++) for (const n of q[i].links) if (!prev.has(n)) { prev.set(n, q[i]); q.push(n); }
+    if (!prev.has(b)) return [];
+    const out = []; for (let n = b; n; n = prev.get(n)) out.push(n);
+    return out.reverse();
+  }
+  updateCops(dt, me, meVel) {
+    const def = CARS.find(c => c.id === save.data.car) || CARS[0];
+    const base = (save.has('chains') ? 26 : 20) * (def.speed || 1);
+    for (const [i, cop] of this.cops.entries()) {
+      const p = cop.car, dist = Math.hypot(me.x - p.pos.x, me.z - p.pos.z);
+      let aim;
+      if (dist < 38) aim = me.clone().addScaledVector(meVel, Math.min(0.9, dist / 22));
+      else {
+        if ((cop.repathT -= dt) <= 0) { cop.repathT = 0.7 + i * 0.1; cop.path = this.roadPath(p.pos, me); }
+        while (cop.path.length > 1 && Math.hypot(cop.path[0].x - p.pos.x, cop.path[0].z - p.pos.z) < 9) cop.path.shift();
+        const n = cop.path[1] && Math.hypot(cop.path[0].x - p.pos.x, cop.path[0].z - p.pos.z) < 14 ? cop.path[1] : cop.path[0];
+        aim = n ? new THREE.Vector3(n.x, 0, n.z) : me;
+      }
+      const want = Math.atan2(aim.x - p.pos.x, aim.z - p.pos.z); let d = want - p.heading;
+      while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      let thr = 1, st = clamp(d * 2.4, -1, 1);
+      if (Math.abs(d) > 0.8 && p.speed > 11) thr = -1;
+      if (cop.revT > 0) { cop.revT -= dt; thr = -1; st = -Math.sign(d || 1); }
+      else if (Math.abs(p.speed) < 1.5) { if ((cop.stuckT += dt) > 1.1) { cop.stuckT = 0; cop.revT = 0.9; } }
+      else cop.stuckT = 0;
+      const max = base * Math.min(1.1, 0.9 + 0.05 * cop.wave + 0.08 * (this.rep || 0));
+      this.physics(p, dt, thr, st, false, max);
+      if (cop.light) { cop.light.position.set(p.pos.x, p.pos.y + 2.2, p.pos.z); cop.light.intensity = 40; cop.light.color.setHex((Math.floor(performance.now() / 180) + i) % 2 ? 0xff0000 : 0x0030ff); }
+    }
+    for (let i = this.cops.length; i < this.sirens.length; i++) this.sirens[i].intensity = 0;
+  }
+  // cars shove each other apart; the van takes damage from hard hits
+  carContacts() {
+    const cars = [this.car, ...this.cops.map(c => c.car)];
+    const fa = new THREE.Vector3(), fb = new THREE.Vector3();
+    for (let i = 0; i < cars.length; i++) for (let j = i + 1; j < cars.length; j++) {
+      const A = cars[i], B = cars[j]; A.fwd(fa); B.fwd(fb);
+      let best = null;
+      for (const oa of [CAR_OFF, 0, -CAR_OFF]) for (const ob of [CAR_OFF, 0, -CAR_OFF]) {
+        const ax = A.pos.x + fa.x * oa, az = A.pos.z + fa.z * oa, bx = B.pos.x + fb.x * ob, bz = B.pos.z + fb.z * ob;
+        const d = Math.hypot(ax - bx, az - bz);
+        if (d < 2 * CAR_R && (!best || d < best.d)) best = { d, nx: (ax - bx) / (d || 1), nz: (az - bz) / (d || 1), oa, ob };
+      }
+      if (!best) continue;
+      const pen = 2 * CAR_R - best.d;
+      A.pos.x += best.nx * pen / 2; A.pos.z += best.nz * pen / 2; B.pos.x -= best.nx * pen / 2; B.pos.z -= best.nz * pen / 2;
+      const vax = fa.x * A.speed, vaz = fa.z * A.speed, vbx = fb.x * B.speed, vbz = fb.z * B.speed;
+      const rel = (vax - vbx) * best.nx + (vaz - vbz) * best.nz;
+      if (rel >= 0) continue;
+      const jimp = -1.3 * rel / 2;
+      const nax = vax + best.nx * jimp, naz = vaz + best.nz * jimp, nbx = vbx - best.nx * jimp, nbz = vbz - best.nz * jimp;
+      A.speed = nax * fa.x + naz * fa.z; B.speed = nbx * fb.x + nbz * fb.z;
+      // the hit spins whichever end got struck
+      A.spin += clamp((best.oa * fa.z * best.nx - best.oa * fa.x * best.nz) * jimp * 0.05, -1.2, 1.2);
+      B.spin -= clamp((best.ob * fb.z * best.nx - best.ob * fb.x * best.nz) * jimp * 0.05, -1.2, 1.2);
+      const impact = -rel;
+      if (impact > 2.5) {
+        audio.play('harsh_thud', { vol: Math.min(1, impact / 18) }); audio.play('metal_clang', { vol: Math.min(0.8, impact / 22), rate: rand(0.7, 0.9) });
+        if (A === this.car || B === this.car) this.damageCar((impact - 3) * 1.4, impact > 12 ? 'A cruiser slams into the van.' : '');
+      }
     }
   }
   carHelp() { setHud('hud-help', 'W/S  ACCELERATE / BRAKE\nA/D  STEER\nSPACE  HANDBRAKE\nH  HORN\nE  GET OUT'); }
@@ -181,26 +390,30 @@ export class Drive {
   nearVan() { return this.foot && Math.hypot(this.foot.pos.x - this.car.pos.x, this.foot.pos.z - this.car.pos.z) < 3.8; }
   canEnterHouse() { return this.dir === 'to' && this.nearHouse() && this.parked(); }
   stop() { if (this.foot) this.foot.goal = null; }
-  surfaceAt(x, z) {
-    this.ray.set(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
-    return this.ray.intersectObjects([...this.roads, this.terrain], false)[0]?.point.y ?? 0;
-  }
+  surfaceAt(x, z) { return this.surface(x, z); }
   groundAt(e) {
     const n = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     this.ray.setFromCamera(n, this.camera);
-    return this.ray.intersectObjects([...this.roads, this.terrain], false)[0]?.point || null;
+    // walk the ray down onto the ground (no mesh raycast: the county is too big for that)
+    const p = new THREE.Vector3(); let y = this.foot ? this.foot.pos.y : 0;
+    for (let i = 0; i < 4; i++) {
+      this.ground.constant = -y;
+      if (!this.ray.ray.intersectPlane(this.ground, p)) return null;
+      y = this.surface(p.x, p.z);
+    }
+    return p.setY(y);
   }
   onDown(e) {
     const f = this.foot; if (!f || this.choosing || this.done) return;
     if (e.button === 2) { this.stop(); return; }
     const p = this.groundAt(e); if (!p) return;
-    p.x = clamp(p.x, BOUNDS.x0, BOUNDS.x1); p.z = clamp(p.z, BOUNDS.z0, BOUNDS.z1);
+    const B = this.bounds; p.x = clamp(p.x, B.x0, B.x1); p.z = clamp(p.z, B.z0, B.z1);
     f.goal = p; f.run = this.game.keys.has('ShiftLeft') || this.game.keys.has('ShiftRight');
   }
   onDouble() { if (this.foot?.goal) this.foot.run = true; }
   collideFoot(p, r = 0.45) {
     let hit = false;
-    for (const c of this.colliders) {
+    for (const c of this.colliders.query(p.x, p.z, r + 1)) {
       if (p.x < c.x0 - r || p.x > c.x1 + r || p.z < c.z0 - r || p.z > c.z1 + r) continue;
       const dl = p.x - (c.x0 - r), dr = (c.x1 + r) - p.x, dt = p.z - (c.z0 - r), db = (c.z1 + r) - p.z;
       const m = Math.min(dl, dr, dt, db);
@@ -215,14 +428,14 @@ export class Drive {
       if (px < pz) p.addScaledVector(new THREE.Vector3(fw.z, 0, -fw.x), Math.sign(lx || 1) * px);
       else p.addScaledVector(fw, Math.sign(lz || 1) * pz);
     }
-    p.x = clamp(p.x, BOUNDS.x0, BOUNDS.x1); p.z = clamp(p.z, BOUNDS.z0, BOUNDS.z1);
+    const B = this.bounds; p.x = clamp(p.x, B.x0, B.x1); p.z = clamp(p.z, B.z0, B.z1);
     p.y = this.surfaceAt(p.x, p.z);
     return hit;
   }
   updateFoot(dt) {
     const f = this.foot, game = this.game;
     const run = f.run || game.touch.running || game.keys.has('ShiftLeft') || game.keys.has('ShiftRight');
-    const speed = (run ? 4.6 : 2.4) * (save.has('hooves') ? 1.25 : 1);
+    const speed = (run ? 4.6 : 2.4) * perks(save.data.upgrades).move;
     let moving = false;
     if (f.goal) {
       const dx = f.goal.x - f.pos.x, dz = f.goal.z - f.pos.z, d = Math.hypot(dx, dz);
@@ -250,9 +463,13 @@ export class Drive {
   }
   exit() {
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
+    for (const c of this.cops) this.group.remove(c.car.obj);
+    this.cops = [];
+    for (const s of this.sirens || []) s.intensity = 0;
+    save.write();
     this.scene.remove(this.group);
     audio.stopLoop('engine'); audio.stopLoop('wind');
-    $('hud-arrow').style.display = 'none'; $('hud-hp').style.display = ''; setHud('hud-speed', ''); setHud('hud-prompt', ''); setHud('hud-help', '');
+    $('hud-arrow').style.display = 'none'; $('hud-van').style.display = 'none'; $('minimap').style.display = 'none'; $('hud-hp').style.display = ''; setHud('hud-speed', ''); setHud('hud-prompt', ''); setHud('hud-help', '');
     screen('');
   }
   onKey(e) {
@@ -264,10 +481,11 @@ export class Drive {
   chooseEntry() {
     this.choosing = true;
     const job = this.game.job; const tier3 = job.def.tier >= 3;
-    const lock = save.has('lockpicks');
+    const lock = save.has('lockpicks') && !job.jammed;
+    const backLabel = this.address.plan.entries.back.label;
     const el = screen(`<div class="choice panel"><div class="q">How do you get in?</div>
       <button class="btn" id="e-front" ${tier3 ? 'disabled' : ''}>FRONT DOOR ${tier3 ? '(dead-bolted)' : '- force it (noisy)'}</button>
-      <button class="btn" id="e-back" ${lock ? '' : 'disabled'}>${this.address.plan.entries.back.label} - unlock (silent)${lock ? '' : ' [needs Lockpick Set]'}</button>
+      <button class="btn" id="e-back" ${lock ? '' : 'disabled'}>${esc(backLabel)} - pick the lock (quiet)${job.jammed ? ' [lock jammed]' : save.has('lockpicks') ? '' : ' [needs Lockpick Set]'}</button>
       ${this.foot ? '' : '<button class="btn" id="e-walk">GET OUT AND LOOK AROUND</button>'}
       <button class="btn" id="e-cancel">NOT YET</button></div>`);
     const go = (entry) => {
@@ -277,15 +495,23 @@ export class Drive {
       this.game.enterHouse(entry);
     };
     el.querySelector('#e-front').onclick = () => go('front');
-    el.querySelector('#e-back').onclick = () => go('back');
+    el.querySelector('#e-back').onclick = async () => {
+      screen('');
+      const { result, misses } = await pickLock({ stealth: save.level('stealth'), touch: this.game.touch.active });
+      if (this.game.mode !== this) return;
+      if (result === 'open') { job.lockNoise = misses >= 2; go('back'); return; }
+      if (result === 'jammed') { job.jammed = true; job.lockNoise = true; log('The pick snapped off in the lock. That door is not opening now.', 'red'); }
+      this.chooseEntry();
+    };
     el.querySelector('#e-cancel').onclick = () => { screen(''); this.choosing = false; };
     const walk = el.querySelector('#e-walk'); if (walk) walk.onclick = () => { screen(''); this.choosing = false; this.getOut(); };
   }
   collide(car) {
-    const r = 1.1; let hit = false;
-    for (const off of [1.5, -1.5]) {
-      const f = car.fwd().multiplyScalar(off); const px = car.pos.x + f.x, pz = car.pos.z + f.z;
-      for (const c of this.colliders) {
+    const r = CAR_R; let hit = false;
+    for (const off of [CAR_OFF, -CAR_OFF]) {
+      const f = car.fwd().multiplyScalar(off);
+      for (const c of this.colliders.query(car.pos.x + f.x, car.pos.z + f.z, r + 1)) {
+        const px = car.pos.x + f.x, pz = car.pos.z + f.z;
         if (px < c.x0 - r || px > c.x1 + r || pz < c.z0 - r || pz > c.z1 + r) continue;
         // push out along the smallest penetration
         const dl = px - (c.x0 - r), dr = (c.x1 + r) - px, dt = pz - (c.z0 - r), db = (c.z1 + r) - pz;
@@ -294,9 +520,15 @@ export class Drive {
         hit = true;
       }
     }
-    car.pos.x = clamp(car.pos.x, BOUNDS.x0, BOUNDS.x1); car.pos.z = clamp(car.pos.z, BOUNDS.z0, BOUNDS.z1);
+    const B = this.bounds;
+    if (car.pos.x < B.x0 || car.pos.x > B.x1 || car.pos.z < B.z0 || car.pos.z > B.z1) hit = true;
+    car.pos.x = clamp(car.pos.x, B.x0, B.x1); car.pos.z = clamp(car.pos.z, B.z0, B.z1);
     if (hit) {
-      if (Math.abs(car.speed) > 6 && car === this.car) { audio.play('harsh_thud', { vol: Math.min(1, Math.abs(car.speed) / 15) }); audio.play('metal_clang', { vol: 0.4 }); }
+      const impact = Math.abs(car.speed);
+      if (impact > 6 && car === this.car) {
+        audio.play('harsh_thud', { vol: Math.min(1, impact / 15) }); audio.play('metal_clang', { vol: 0.4 });
+        this.damageCar((impact - 6) * 2.2, impact > 14 ? 'You plough the van into a tree.' : '');
+      }
       car.speed *= -0.25;
     }
   }
@@ -306,9 +538,11 @@ export class Drive {
     else if (throttle < 0) car.speed -= (car.speed > 0 ? 22 : 7) * dt;
     if (!throttle) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), (3 + car.speed * car.speed * 0.01) * dt);
     if (hand) car.speed -= Math.sign(car.speed) * Math.min(Math.abs(car.speed), 26 * dt);
-    car.speed = clamp(car.speed, -8, maxSpeed);
+    if (car.speed > maxSpeed) car.speed = Math.max(maxSpeed, car.speed - 14 * dt);
+    car.speed = Math.max(car.speed, -8);
     const turn = car.speed / 2.9 * Math.tan(car.steer) * (hand ? 1.5 : 1);
-    car.heading += turn * dt;
+    car.heading += (turn + car.spin) * dt;
+    car.spin *= Math.exp(-dt * 3.5);
     car.pos.addScaledVector(car.fwd(), car.speed * dt);
     this.collide(car);
     car.pos.y = this.surfaceAt(car.pos.x, car.pos.z);
@@ -316,22 +550,26 @@ export class Drive {
   }
   update(dt) {
     const g = this.game, car = this.car; if (!car) return;
-    const maxSpeed = save.has('chains') ? 26 : 20;
+    const maxSpeed = this.maxSpeed();
     const thr = (g.isKeyDown('KeyW') || g.isKeyDown('ArrowUp') ? 1 : 0) - (g.isKeyDown('KeyS') || g.isKeyDown('ArrowDown') ? 1 : 0);
     const st = (g.isKeyDown('KeyA') || g.isKeyDown('ArrowLeft') ? 1 : 0) - (g.isKeyDown('KeyD') || g.isKeyDown('ArrowRight') ? 1 : 0);
-    if (this.foot) this.physics(car, dt, 0, 0, true, maxSpeed); // empty van skids to a stop
-    else if (!this.choosing && !this.done) this.physics(car, dt, thr, st, g.isKeyDown('Space'), maxSpeed);
+    if (this.foot || this.choosing || this.done) this.physics(car, dt, 0, 0, true, maxSpeed); // empty van skids to a stop
+    else this.physics(car, dt, thr, st, g.isKeyDown('Space'), maxSpeed);
     const me = this.foot ? this.foot.pos : car.pos;
+    const meVel = this.foot ? new THREE.Vector3() : car.fwd().multiplyScalar(car.speed);
     // police AI
-    if (this.police && !this.done) {
-      const p = this.police, to = me.clone().sub(p.pos); const dist = to.length();
-      const want = Math.atan2(to.x, to.z); let d = want - p.heading; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-      this.physics(p, dt, dist > 4 ? 1 : 0, clamp(d * 2, -1, 1), false, maxSpeed * 0.86);
-      this.siren.color.setHex(Math.floor(performance.now() / 180) % 2 ? 0xff0000 : 0x0030ff);
-      if (dist < 6) this.bustT += dt; else this.bustT = Math.max(0, this.bustT - dt * 0.5);
-      setHud('hud-timer', this.bustT > 0.1 ? `BUSTED ${Math.round(this.bustT / 2.5 * 100)}%` : `COPS ${Math.round(dist)}m`);
+    if (this.cops.length && !this.done) {
+      this.updateCops(dt, me, meVel);
+      if ((this.copWaveT -= dt) <= 0) this.copsWave();
+      let nearest = Infinity;
+      for (const c of this.cops) nearest = Math.min(nearest, Math.hypot(c.car.pos.x - me.x, c.car.pos.z - me.z));
+      // busted when a cruiser is on top of you and you can't get away
+      const stuck = this.foot || Math.abs(car.speed) < 4 || this.damage >= 1;
+      if (nearest < 7 && stuck) this.bustT += dt; else this.bustT = Math.max(0, this.bustT - dt * 0.6);
+      setHud('hud-timer', this.bustT > 0.1 ? `BUSTED ${Math.round(this.bustT / 2.5 * 100)}%` : `COPS ${this.cops.length} · ${Math.round(nearest)}m`);
       if (this.bustT > 2.5) { this.done = true; audio.play('synth_error'); log('BUSTED.', 'blue'); setTimeout(() => g.finishJob(true), 800); }
     }
+    this.carContacts();
     // camera
     const f = car.fwd();
     if (this.foot) this.updateFoot(dt);
@@ -341,24 +579,35 @@ export class Drive {
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(car.pos.x + f.x * 4, car.pos.y + 1.2, car.pos.z + f.z * 4);
     }
+    if (this.jolt > 0) { this.camera.position.x += rand(-1, 1) * this.jolt * 0.4; this.camera.position.y += rand(-1, 1) * this.jolt * 0.3; this.jolt = Math.max(0, this.jolt - dt * 2.5); }
+    // a battered van leans and rattles
+    const body = car.obj.children[0];
+    if (body) { body.rotation.z = this.damage * 0.05; body.rotation.x = this.damage > 0.5 ? Math.sin(performance.now() / 40) * 0.006 * this.damage * Math.min(1, Math.abs(car.speed) / 5) : 0; }
+    this.updateSmoke(dt);
     // lights
-    this.head.position.copy(car.pos).addScaledVector(f, 2.2).setY(1.0);
-    this.headTarget.position.copy(car.pos).addScaledVector(f, 14).setY(0);
+    this.head.position.copy(car.pos).addScaledVector(f, 2.2).setY(car.pos.y + 1.0);
+    this.headTarget.position.copy(car.pos).addScaledVector(f, 14).setY(car.pos.y);
+    this.head.intensity = this.damage > 0.75 && Math.random() < 0.08 * this.damage ? 10 : 120;
     if ((this.lampT = (this.lampT || 0) - dt) <= 0) {
       this.lampT = 0.4;
-      const near = [...this.lamps].sort((a, b) => a.distanceToSquared(me) - b.distanceToSquared(me)).slice(0, this.lampLights.length);
-      near.forEach((p, i) => this.lampLights[i].position.copy(p));
+      const near = this.lamps.filter(p => Math.abs(p.x - me.x) < 90 && Math.abs(p.z - me.z) < 90).sort((a, b) => a.distanceToSquared(me) - b.distanceToSquared(me)).slice(0, this.lampLights.length);
+      this.lampLights.forEach((l, i) => { if (near[i]) { l.position.copy(near[i]); l.intensity = 110; } else l.intensity = 0; });
     }
     this.beacon.intensity = 60 + Math.sin(performance.now() / 200) * 40;
     this.snow.update(dt, this.camera.position);
     // sound + hud
-    if (!this.foot) audio.loop('engine', 'Car_Engine_Loop', 0.35 + Math.abs(car.speed) / maxSpeed * 0.3, 0.7 + Math.abs(car.speed) / maxSpeed * 1.1);
+    if (!this.foot) audio.loop('engine', 'Car_Engine_Loop', 0.35 + Math.abs(car.speed) / 20 * 0.3, (0.7 + Math.abs(car.speed) / 20 * 1.1) * (this.damage >= 1 ? 0.6 : 1));
     setHud('hud-speed', this.foot ? 'ON FOOT' : `${Math.round(Math.abs(car.speed) * 3.6)} KM/H`);
+    const hp = 1 - this.damage, bar = $('hud-van');
+    bar.querySelector('.fill').style.width = Math.round(hp * 100) + '%';
+    bar.querySelector('.fill').style.background = hp > 0.5 ? '#c8c8c8' : hp > 0.2 ? '#e0a030' : '#e02020';
+    bar.querySelector('.lbl').textContent = this.damage >= 1 ? 'VAN WRECKED' : `VAN ${Math.round(hp * 100)}%`;
     const toD = this.dest.clone().sub(me); const dist = Math.hypot(toD.x, toD.z);
     const camF = new THREE.Vector3(); this.camera.getWorldDirection(camF);
     const aim = this.foot && this.dir === 'home' ? car.pos.clone().sub(me) : toD;
     const ang = Math.atan2(aim.x, aim.z) - Math.atan2(camF.x, camF.z);
     $('hud-arrow').style.transform = `translateX(-50%) rotate(${-ang}rad)`;
+    if ((this.mapT = (this.mapT || 0) - dt) <= 0) { this.mapT = 1 / 30; const l = Math.hypot(camF.x, camF.z) || 1; this.drawMinimap(me, { x: camF.x / l, z: camF.z / l }); }
     const interact = g.touch.active ? '' : '[E] ';
     const enter = g.touch.active ? '' : '[F] ';
     if (this.dir === 'to') {
@@ -379,9 +628,8 @@ export class Drive {
       if (parked && !this.wasParked) audio.play('Car_Parking_Brake', { vol: 0.6 });
       this.wasParked = parked;
     } else if (!this.done) {
-      setHud('hud-prompt', this.nearVan() ? interact + 'GET IN THE VAN' : `${Math.round(dist)}m to the edge of town`);
+      setHud('hud-prompt', this.nearVan() ? interact + 'GET IN THE VAN' : `${Math.round(dist)}m to the county line`);
       if (dist < 14) { this.done = true; audio.play('Car_Parking_Brake', { vol: 0.7 }); g.finishJob(false); }
     }
   }
 }
-

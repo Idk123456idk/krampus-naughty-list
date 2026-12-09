@@ -1,15 +1,20 @@
 // Persistent progress (per-browser convenience; the game works without it).
-const KEY = 'krampus-naughty-list-v1';
+// v2: the slow economy and the four upgrade paths. Every save starts again from zero.
+const KEY = 'krampus-naughty-list-v2';
+const OLD_KEYS = ['krampus-naughty-list-v1'];
 const DEFAULT = () => ({
-  coal: 150,
+  coal: 0,
   weapons: ['dagger'],
   weapon: 'dagger',
   tools: [],
+  upgrades: { health: 0, stealth: 0, damage: 0, speed: 0 },
   skins: ['Character_Monster_04'],
   skin: 'Character_Monster_04',
   cars: ['Car4'],
   car: 'Car4',
+  carDamage: 0,     // 0 = fresh, 1 = wrecked; carried between jobs until repaired
   kills: 0,
+  copKills: 0,
   jobs: 0,
   crossed: [],      // names crossed off forever
   list: null,       // current naughty list
@@ -17,8 +22,16 @@ const DEFAULT = () => ({
 });
 export const save = {
   data: DEFAULT(),
-  load() { try { const s = localStorage.getItem(KEY); if (s) this.data = Object.assign(DEFAULT(), JSON.parse(s)); } catch (e) { } return this.data; },
+  load() {
+    try {
+      for (const k of OLD_KEYS) localStorage.removeItem(k);
+      const s = localStorage.getItem(KEY);
+      if (s) { const d = JSON.parse(s); this.data = Object.assign(DEFAULT(), d); this.data.upgrades = Object.assign(DEFAULT().upgrades, d.upgrades); }
+    } catch (e) { }
+    return this.data;
+  },
   write() { try { localStorage.setItem(KEY, JSON.stringify(this.data)); } catch (e) { } },
   reset() { this.data = DEFAULT(); this.write(); },
   has(tool) { return this.data.tools.includes(tool); },
+  level(id) { return this.data.upgrades[id] || 0; },
 };

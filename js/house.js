@@ -3,12 +3,13 @@ import * as THREE from 'three';
 import { rand, randi, pick, clamp, lerp, angleLerp } from './assets.js';
 import { Actor } from './actor.js';
 import { furnishHouse } from './interior.js';
+import { Ragdoll } from './ragdoll.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
 import { Gore, addShake, applyShake, bloodFlash } from './fx.js';
 import { CLIP } from './psx.js';
 import { $, hud, setHud, log, tip, Labels, screen } from './ui.js';
-import { WEAPONS, ARCHETYPES, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, BISECT_TEXT, HEADPOP_TEXT, GUTS_TEXT, BLEED_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
+import { WEAPONS, ARCHETYPES, perks, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, BISECT_TEXT, HEADPOP_TEXT, GUTS_TEXT, BLEED_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
 import { fullName } from './list.js';
 
 const OPEN_DOOR_SECONDS = 1;
@@ -96,7 +97,9 @@ export class House {
     const w = WEAPONS.find(x => x.id === save.data.weapon);
     const ka = await Actor.create(save.data.skin, 2.1);
     await ka.setWeapon(w);
-    const maxHp = 100 + (save.has('hide') ? 60 : 0) + (save.has('hide2') ? 80 : 0);
+    this.perk = perks(save.data.upgrades);
+    this.wave = 0; this.waveT = -1;
+    const maxHp = this.perk.maxHp;
     const spot = this.spots[job.entry];
     this.k = { actor: ka, floor: 0, pos: spot.p.clone(), yaw: spot.yaw, path: [], run: false, hp: maxHp, maxHp, state: 'idle', weapon: w, target: null, swing: null, dead: false, stepT: 0, bellT: 2,
       shells: w.shells || 0, reloadT: 0, combo: 0, comboT: 0, weaponBlood: 0, bloodyFeet: 0, footLeft: false };
@@ -135,6 +138,11 @@ export class House {
       log('The lock gives with a soft click. You slip inside.', 'grey');
     }
     if (save.has('cutter')) log('You snipped the phone line on the way in.', 'grey');
+    // botched lockpicking: the household heard the rattling at the back
+    if (job.lockNoise) {
+      for (const v of this.victims) { if (v.act === 'sleep' && Math.random() < 0.5) continue; this.wake(v); v.state = 'sus'; v.susPos = spot.p.clone(); v.susT = 4; v.aware = 0.4; this.goTo(v, v.floor, spot.p, false); this.say(v, pick(['Who\'s at the back door?', 'Did you hear that?', 'Is someone out there?']), 'sus'); }
+      log('Somebody inside heard you fumbling with the lock.', 'red');
+    }
     hud(true);
     this.updateObjective();
     setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nRIGHT-CLICK  STOP   X  LEAVE');
@@ -292,6 +300,7 @@ export class House {
       const lying = v.state === 'dead' || v.act === 'sleep' || v.act === 'bath';
       const c = v.pos.clone(); c.y = this.floorY[v.floor] + (lying ? (v.poi.lift || 0.1) + 0.2 : 1.0);
       if (lying && v.state !== 'dead') c.y = v.actor.root.position.y + (v.poi.lift || 0.4);
+      if (v.ragdoll) c.copy(v.ragdoll.hips);
       const d = R.distanceSqToPoint(c);
       const r = lying ? 0.95 : 0.6;
       if (d < r * r && d < bd) { bd = d; best = v; }
@@ -412,7 +421,7 @@ export class House {
     if (w.shells && (k.shells <= 0 || k.reloadT > 0)) return false;
     const anim = w.anim || 'overhead';
     const hitAt = { stab: 0.45, thrust: 0.5, heavy: 0.66, sweep: 0.56, slash: 0.42, saw: 0.38, gun: 0.3 }[anim] ?? 0.58;
-    const dur = w.rate * (w.combo ? 1 - 0.14 * k.combo : 1);
+    const dur = w.rate * (w.combo ? 1 - 0.14 * k.combo : 1) * this.perk.swing;
     const hits = w.multi ? Array.from({ length: w.multi }, (_, i) => hitAt + i * 0.18) : [hitAt];
     k.swing = { t: 0, dur, hits, n: 0, target, killed: new Set() };
     k.state = 'attack';
@@ -493,7 +502,7 @@ export class House {
       this.overkill(v, w, hitPos, dir); return;
     }
     const unaware = v.act === 'sleep' || v.act === 'bath' || v.state === 'cower' || v.aware < 1 && !['flee', 'fight'].includes(v.state);
-    let dmg = w.dmg * rand(0.85, 1.15) * mult / (w.multi || 1), crit = false, execution = false;
+    let dmg = w.dmg * this.perk.dmg * rand(0.85, 1.15) * mult / (w.multi || 1), crit = false, execution = false;
     if (w.crit && Math.random() < w.crit[0]) { dmg *= w.crit[1]; crit = true; }
     if (unaware) { if (v.monster) dmg *= w.backstab || 3; else { dmg = 9999; execution = true; } }
     v.hp -= dmg;
@@ -510,7 +519,8 @@ export class House {
     v.bleed = (v.bleed || 0) + (w.bleed ?? 1) * (v.monster ? 0.4 : 1);
     if (w.limb && !v.monster && Math.random() < w.limb) this.severArm(v, dir);
     if (w.cripple) { if (!(v.slowT > 0)) this.say(v, pick(['MY LEG!', 'I can\'t... I can\'t run!', 'Oh god, it went through!']), 'alert'); v.slowT = Math.max(v.slowT || 0, w.cripple); }
-    if (!v.monster || Math.random() < (w.shock || w.pin ? 0.7 : 0.3)) {
+    v.hurtT = 0;
+    if (!(v.monster || v.tough) || Math.random() < (w.shock || w.pin ? 0.7 : v.monster ? 0.25 : 0.45)) {
       if (v.state !== 'stagger') v.prevState = v.state === 'openingDoor' ? 'flee' : v.state;
       v.state = 'stagger'; v.staggerT = w.pin || w.stagger || 0.55;
     }
@@ -524,6 +534,7 @@ export class House {
     this.blood.burst(hitPos, 70 * gore, 3.2, dir, fy);
     this.gore.splash(hitPos, dir, 0.3 * gore);
     if (v.overkill < 5) { v.overkill++; this.job.overkill++; }
+    v.ragdoll?.impulse(hitPos, dir, 2.2 + gore * 1.2);
     const torsoGone = v.lost?.includes('Spine1');
     const limbs = (torsoGone ? ['LeftLeg', 'RightLeg'] : ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head']).filter(l => !v.lost?.includes(l));
     const r = Math.random();
@@ -611,7 +622,32 @@ export class House {
     this.blood.spray(waist, 3, 90, fy, () => new THREE.Vector3(rand(-1, 1), 1, rand(-1, 1)), 2.6);
     audio.play('crunch_splat_2', { vol: 1, rate: 0.7 }); audio.play('squelching_4', { vol: 1, rate: 0.6 });
   }
-  knockback(v, dir, dist) { const l = Math.hypot(dir.x, dir.z) || 1; v.kb = { x: dir.x / l, z: dir.z / l, left: dist }; }
+  knockback(v, dir, dist) {
+    const l = Math.hypot(dir.x, dir.z) || 1;
+    if (v.ragdoll) { v.ragdoll.push(new THREE.Vector3(dir.x / l, 0.25, dir.z / l), dist * 3); return; }
+    v.kb = { x: dir.x / l, z: dir.z / l, left: dist };
+  }
+  // Let a body go limp: from here on physics, not animation, decides where it ends up.
+  ragdoll(a, dir, speed) {
+    try {
+      a.ragdoll = new Ragdoll(a.actor, { map: this.gore.map, floorY: this.floorY[a.floor], onImpact: (p, n, s) => this.bodyImpact(p, n, s) });
+      for (const bone of a.lost || []) a.ragdoll.lose(bone);
+      if (dir && speed) {
+        a.ragdoll.push(new THREE.Vector3(dir.x, 0, dir.z), speed * 0.35);
+        a.ragdoll.impulse(a.actor.boneWorld('Spine2'), dir, speed);
+      }
+    } catch (e) { console.warn('ragdoll', e); a.ragdoll = null; }
+  }
+  bodyImpact(p, n, speed) {
+    if (speed < 1.1) return;
+    audio.play(speed > 3.2 ? 'harsh_thud' : 'clothing_thud', { vol: Math.min(0.7, 0.15 + speed * 0.08), rate: rand(0.8, 1.2) });
+    if (speed > 2) {
+      this.gore.decals.splat(p, n, Math.min(0.42, 0.1 + speed * 0.05), n.clone().negate());
+      this.blood.burst(p, Math.min(30, speed * 5), 1.2, n, this.floorY[0]);
+      if (n.y < 0.5 && Math.random() < 0.5) this.gore.decals.drip(p, n, rand(0.3, 0.8));
+    }
+    if (speed > 4) addShake(0.15);
+  }
   applyKnockback(v, dt) {
     const kb = v.kb, grid = this.nav[v.floor], step = Math.min(kb.left, dt * 7);
     const nx = v.pos.x + kb.x * step, nz = v.pos.z + kb.z * step;
@@ -653,6 +689,7 @@ export class House {
     else v.act = 'stand';
     const fy = this.floorY[v.floor], gore = w?.gore || 1, n = v.p.first;
     const dir = info.dir || new THREE.Vector3(-Math.sin(v.yaw), 0.3, -Math.cos(v.yaw)).normalize();
+    this.ragdoll(v, dir, wasAsleep ? 0.6 : 2.2 + (w?.knock || 0) * 2.5 + (w?.gun ? 3 : 0) + (info.crit ? 1.5 : 0));
     let text;
     if (!w) text = pick(BLEED_TEXT);
     else {
@@ -705,7 +742,7 @@ export class House {
     if (v.cop) this.say(v, pick(COP_LINES), 'alert'); else if (v.monster) this.say(v, pick(MONSTER_LINES), 'alert'); else this.say(v, pick(SPOTTED_LINES), 'alert');
     this.voice(v, 1);
     if (!this.screamed) { this.screamed = true; audio.play('jumpscare2', { vol: 0.5, dur: 2.5 }); }
-    if (this.policeT < 0 && !save.has('cutter') && !v.cop && !v.monster) { this.policeT = 75; log(`${v.p.first} is screaming into a phone. POLICE ARE COMING.`, 'blue'); }
+    if (this.policeT < 0 && !save.has('cutter') && !v.cop && !v.monster) { this.policeT = 40; log(`${v.p.first} is screaming into a phone. POLICE ARE COMING.`, 'blue'); }
     if (v.cop || v.monster || Math.random() < v.arch.courage) { v.state = 'fight'; }
     else if (v.floor === 0) { v.state = 'flee'; this.goTo(v, 0, this.spots.front.p, true); }
     else {
@@ -728,11 +765,12 @@ export class House {
   }
   hurtKiller(dmg, from) {
     const k = this.k; if (k.dead) return;
-    k.hp -= dmg; this.updateHp(); bloodFlash(0.7); addShake(0.4);
+    k.hp -= dmg * this.perk.armor; this.updateHp(); bloodFlash(0.7); addShake(0.4);
     this.blood.burst(k.actor.boneWorld('Spine2'), 30, 2, from ? k.pos.clone().sub(from).normalize() : null, this.floorY[k.floor]);
     audio.play('growl', { vol: 0.35, rate: rand(1.1, 1.4), dur: 0.7 });
     if (k.hp <= 0) {
       k.dead = true; k.state = 'dead'; k.deadT = 0; this.over = true;
+      this.ragdoll(k, from ? k.pos.clone().sub(from).setY(0.3).normalize() : null, 2.5);
       log('Krampus goes down in a heap of fur and chains.', 'red');
       audio.play('growl', { vol: 0.9, rate: 0.7 });
       this.game.killerDied();
@@ -751,6 +789,11 @@ export class House {
         this.policeT -= dt;
         setHud('hud-timer', `POLICE ${Math.floor(this.policeT / 60)}:${String(Math.max(0, Math.floor(this.policeT % 60))).padStart(2, '0')}`);
         if (this.policeT <= 0) this.copsArrive();
+      } else if (this.copsArrived && this.waveT >= 0 && !this.over) {
+        // backup keeps coming, heavier every time
+        this.waveT -= dt;
+        setHud('hud-timer', `BACKUP ${Math.max(0, Math.ceil(this.waveT))}s · WAVE ${this.wave + 1}`);
+        if (this.waveT <= 0) this.copsArrive();
       }
     }
     // camera
@@ -786,12 +829,16 @@ export class House {
   }
   updateKiller(dt) {
     const k = this.k, w = k.weapon;
+    if (k.dead && k.ragdoll) { k.deadT += dt; k.ragdoll.update(dt); if (k.actor.weapon) k.actor.updateWeapon('dead', {}); return; }
     if (k.dead) { k.deadT += dt; k.actor.animate(dt, 'dead', { deadT: k.deadT, faceDown: true, splay: 1.2 }); this.place(k); return; }
     if (k.reloadT > 0 && (k.reloadT -= dt) <= 0) { k.shells = w.shells; audio.play('weapon_equip', { vol: 0.7, rate: 0.8 }); this.weaponHud(); }
     if (k.comboT > 0 && (k.comboT -= dt) <= 0) { k.combo = 0; this.weaponHud(); }
     if (k.weaponBlood > 0.25 && Math.random() < dt * 3 * k.weaponBlood) this.blood.burst(k.actor.weaponTip(), 1, 0.15, null, this.floorY[k.floor]);
     const run = k.run || this.game.touch.running || this.game.keys.has('ShiftLeft');
-    const speed = (run ? 4.2 : 2.3) * (save.has('hooves') ? 1.25 : 1);
+    const speed = (run ? 4.2 : 2.3) * this.perk.move * (k.slowT > 0 ? 0.55 : 1);
+    if (k.slowT > 0) k.slowT -= dt;
+    // knocked off balance by a rival killer: no moving, no swinging
+    if (k.stunT > 0) { k.stunT -= dt; k.swing = null; k.state = 'idle'; k.actor.animate(dt, 'stagger', {}); this.place(k); return; }
     if (k.swing) {
       const sw = k.swing; sw.t += dt;
       const v = sw.target; if (v) k.yaw = angleLerp(k.yaw, Math.atan2(v.pos.x - k.pos.x, v.pos.z - k.pos.z), 1 - Math.exp(-dt * 14));
@@ -830,8 +877,8 @@ export class House {
         if (this.gore.decals.inPool(k.pos.x, k.pos.z)) { if (!k.bloodyFeet) log('Your hooves squelch through the blood.', 'grey'); k.bloodyFeet = 16; }
         if (k.bloodyFeet > 0) { k.bloodyFeet--; k.footLeft = !k.footLeft; this.gore.decals.footprint(new THREE.Vector3(k.pos.x, this.gore.surfaceY(k.pos.x, this.floorY[k.floor] + 0.3, k.pos.z), k.pos.z), k.yaw, k.footLeft); }
       }
-      if (k.stepT <= 0) { k.stepT = run ? 0.3 : 0.5; audio.play('foley_footstep_vinyl_' + randi(1, 4), { vol: run ? 0.35 : 0.18, rate: 0.75 }); this.noise(k.pos, k.floor, (run ? 7 : 2.8) * (save.has('muffler') ? 0.5 : 1)); }
-      if (!save.has('muffler')) { k.bellT -= dt; if (k.bellT <= 0) { k.bellT = rand(2.5, 5); audio.play(pick(['jingle_bells_1', 'jingle_bells_2']), { vol: 0.12, rate: 0.8, dur: 1.2 }); } }
+      if (k.stepT <= 0) { k.stepT = run ? 0.3 : 0.5; audio.play('foley_footstep_vinyl_' + randi(1, 4), { vol: (run ? 0.35 : 0.18) * (0.4 + 0.6 * this.perk.noise), rate: 0.75 }); this.noise(k.pos, k.floor, (run ? 7 : 2.8) * this.perk.noise); }
+      if (this.perk.bells > 0) { k.bellT -= dt; if (k.bellT <= 0) { k.bellT = rand(2.5, 5); audio.play(pick(['jingle_bells_1', 'jingle_bells_2']), { vol: 0.12 * this.perk.bells, rate: 0.8, dur: 1.2 }); this.noise(k.pos, k.floor, 4 * this.perk.bells); } }
     }
     k.actor.animate(dt, moving ? (run ? 'run' : 'walk') : 'idle', { weapon: true, speed, menace: !moving });
     this.place(k);
@@ -848,6 +895,13 @@ export class House {
     if (v.kb && !v.deadInBed) this.applyKnockback(v, dt);
     if (v.state === 'dead') {
       v.deadT += dt;
+      if (v.ragdoll) {
+        for (const bone of v.lost || []) v.ragdoll.lose(bone);
+        v.ragdoll.update(dt);
+        v.pos.x = v.ragdoll.hips.x; v.pos.z = v.ragdoll.hips.z;
+        if (v.actor.weapon) v.actor.updateWeapon('dead', {});
+        return;
+      }
       if (v.deadInBed) { v.actor.animate(dt, v.poi.act, { lift: v.poi.lift }); v.actor.root.position.set(v.poi.p.x, fy, v.poi.p.z); v.actor.root.rotation.y = v.poi.yaw; }
       else { v.actor.animate(dt, 'dead', { deadT: v.deadT, faceDown: v.faceDown, splay: v.splay, twist: v.twist }); this.place(v); }
       return;
@@ -870,7 +924,7 @@ export class House {
       if (!k.dead && v.floor === k.floor) {
         if (this.canSee(v, k.pos)) {
           const d = v.pos.distanceTo(k.pos);
-          v.aware += 0.2 * (2.2 - d / 5) * 1.6 * (v.cop ? 1.4 : 1);
+          v.aware += 0.2 * (2.2 - d / 5) * 1.6 * (v.cop ? 1.4 : v.monster ? 1.8 : 1) * this.perk.notice;
           if (v.aware > 0.3 && v.state === 'idle') { this.say(v, pick(['Hello...?', 'Who\'s there?', 'What the...']), 'sus'); }
           if (v.aware >= 1) this.alert(v);
         } else if (v.aware < 1) v.aware = Math.max(0, v.aware - 0.03);
@@ -923,7 +977,7 @@ export class House {
         log(`${v.p.first} made it out the front door!`, 'blue');
         if (v.isTarget) { this.job.targetEscaped = true; log(`${fullName(v.p)} GOT AWAY.`, 'red'); }
         this.updateObjective();
-        if (this.policeT < 0 || this.policeT > 35) this.policeT = 35;
+        if (this.policeT < 0 || this.policeT > 20) this.policeT = 20;
         return;
       }
       case 'hide': {
@@ -951,17 +1005,37 @@ export class House {
             v.path = []; v.goal = null; anim = 'aim'; v.yaw = angleLerp(v.yaw, face, dt * 8);
             v.attackT -= dt; animOpts = { recoil: Math.max(0, v.attackT - 1.0) * 3 };
             if (v.attackT <= 0) {
-              v.attackT = rand(1.1, 1.6);
+              const fire = v.arch.fire || [1.1, 1.6];
+              v.attackT = rand(fire[0], fire[1]);
               audio.play('shot_muffled', { vol: 0.95, rate: rand(0.9, 1.1) });
               this.muzzle.position.copy(v.actor.weaponTip()); this.muzzle.intensity = 25;
               this.noise(v.pos, v.floor, 30, true);
-              if (Math.random() < 0.62 - d * 0.025) this.hurtKiller(v.arch.gunDmg * (save.has('shield') ? 0.5 : 1), v.pos); else audio.play('metal_clang', { vol: 0.25, rate: 1.6 });
+              if (Math.random() < (v.arch.aim || 0.62) - d * 0.025) this.hurtKiller(v.arch.gunDmg, v.pos); else audio.play('metal_clang', { vol: 0.25, rate: 1.6 });
+            }
+            // trained officers back off instead of letting a monster close in
+            if (v.cop && d < 3.2) {
+              const ax = v.pos.x - k.pos.x, az = v.pos.z - k.pos.z, l = Math.hypot(ax, az) || 1, s = runSpeed * 0.7 * dt;
+              const nav = this.nav[v.floor], c = nav.cellOf(v.pos.x + ax / l * s * 4, v.pos.z + az / l * s * 4);
+              if (nav.ok(c[0], c[1])) { v.pos.x += ax / l * s; v.pos.z += az / l * s; anim = 'walk'; }
             }
           } else if (d <= 1.6) { this.meleeTick(v, dt, face); anim = v.punchT > 0 ? 'punch' : 'idle'; animOpts = { k: 1 - v.punchT / 0.4 }; }
           else { if ((v.repathT = (v.repathT || 0) - dt) <= 0) { v.repathT = 0.6; this.goTo(v, k.floor, k.pos, true); } this.step(v, dt, runSpeed); anim = 'run'; }
         } else {
-          if (d <= 1.2) { v.path = []; v.goal = null; this.meleeTick(v, dt, face); anim = v.punchT > 0 ? (v.monster ? 'attack' : 'punch') : 'idle'; animOpts = v.monster ? { k: 1 - v.punchT / 0.7, kind: 'chop' } : { k: 1 - v.punchT / 0.4 }; }
+          // rival killers lunge across the last few metres
+          if (v.monster && (v.lungeT = (v.lungeT ?? 2) - dt) <= 0 && d > 2 && d < 5.5 && k.floor === v.floor && this.nav[v.floor].los(v.pos.x, v.pos.z, k.pos.x, k.pos.z)) {
+            v.lungeT = rand(3.5, 6); v.lunging = 0.45; v.attackT = 0; this.say(v, pick(MONSTER_LINES), 'alert'); this.voice(v);
+          }
+          if (v.lunging > 0) {
+            v.lunging -= dt; v.yaw = face;
+            const s = Math.min(d - 0.9, 9 * dt), nav = this.nav[v.floor];
+            const nx = v.pos.x + Math.sin(face) * s, nz = v.pos.z + Math.cos(face) * s, c = nav.cellOf(nx, nz);
+            if (s > 0 && nav.ok(c[0], c[1])) { v.pos.x = nx; v.pos.z = nz; }
+            anim = 'run'; v.path = []; v.goal = null;
+            if (d < 1.3) { v.lunging = 0; this.meleeTick(v, dt, face); }
+          } else if (d <= 1.2) { v.path = []; v.goal = null; this.meleeTick(v, dt, face); anim = v.punchT > 0 ? (v.monster ? 'attack' : 'punch') : 'idle'; animOpts = v.monster ? { k: 1 - v.punchT / 0.7, kind: 'chop' } : { k: 1 - v.punchT / 0.4 }; }
           else { if ((v.repathT = (v.repathT || 0) - dt) <= 0) { v.repathT = 0.5; this.goTo(v, k.floor, k.pos, true); } this.step(v, dt, runSpeed); anim = 'run'; }
+          // rival killers knit back together if you give them a moment
+          if (v.monster) { v.hurtT = (v.hurtT || 0) + dt; if (v.hurtT > 4 && v.hp < v.maxHp) v.hp = Math.min(v.maxHp, v.hp + 12 * dt); }
           // civilians lose their nerve when hurt
           if (!v.monster && !v.cop && v.hp < v.maxHp * 0.4 && Math.random() < dt * 0.6) { v.state = v.floor === 0 ? 'flee' : 'cower'; if (v.state === 'flee') this.goTo(v, 0, this.spots.front.p, true); }
         }
@@ -979,27 +1053,40 @@ export class House {
     v.yaw = angleLerp(v.yaw, face, dt * 10);
     v.attackT -= dt;
     if (v.attackT <= 0) {
-      v.attackT = v.monster ? rand(1.0, 1.5) : rand(1.0, 1.4);
-      v.punchT = v.monster ? 0.7 : 0.4;
+      v.attackT = v.monster ? rand(0.85, 1.25) : rand(1.0, 1.4);
+      v.punchT = v.monster ? 0.6 : 0.4;
       this.later(() => {
         if (v.state !== 'fight' || this.k.dead) return;
-        if (v.pos.distanceTo(this.k.pos) < 1.6) { audio.play(v.monster ? pick(['crunch_splat', 'squelching_2']) : pick(['punch', 'kick']), { vol: 0.8 }); this.hurtKiller(v.arch.melee * rand(0.8, 1.2), v.pos); }
-      }, v.monster ? 400 : 200);
+        if (v.pos.distanceTo(this.k.pos) < (v.monster ? 1.9 : 1.6)) {
+          audio.play(v.monster ? pick(['crunch_splat', 'squelching_2']) : pick(['punch', 'kick']), { vol: 0.8 });
+          this.hurtKiller(v.arch.melee * rand(0.8, 1.2), v.pos);
+          // a rival's blow knocks Krampus off balance and opens a wound that slows him
+          if (v.monster && !this.k.dead) { this.k.stunT = 0.45; this.k.slowT = 2.5; this.k.swing = null; this.k.path = []; this.k.goal = null; addShake(0.7); }
+        }
+      }, v.monster ? 330 : 200);
     }
   }
+  // Police come in waves. Each wave is bigger and better armed; a Krampus with a reputation draws a harder response.
   async copsArrive() {
+    const wave = this.wave++, rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
     this.copsArrived = true; this.job.heat = true;
-    setHud('hud-timer', 'POLICE ON SCENE');
-    log('Red and blue through the windows. The front door bursts open.', 'blue');
+    this.waveT = wave < 5 ? Math.max(18, 32 - wave * 4) : -1;
+    const swat = wave >= 2;
+    log(wave === 0 ? 'Red and blue through the windows. The front door bursts open.' : swat ? 'Boots on the porch. SWAT is coming through the door.' : 'Backup. More of them pile in through the front.', 'blue');
     audio.play('harsh_thud', { vol: 0.9 }); audio.play('door_open', { vol: 0.8 });
-    for (let i = 0; i < 2; i++) {
+    const n = Math.min(5, 2 + wave + (rep > 0.5 ? 1 : 0));
+    const s = 1 + wave * 0.3 + rep * 0.5;
+    const base = ARCHETYPES.police;
+    const arch = { ...base, label: swat ? 'SWAT' : base.label, hp: Math.round(base.hp * s), gunDmg: Math.round(base.gunDmg * (1 + wave * 0.2 + rep * 0.4)),
+      fire: swat ? [0.55, 0.85] : [0.9, 1.3], aim: Math.min(0.85, 0.66 + wave * 0.05 + rep * 0.08), speed: base.speed + wave * 0.15 };
+    for (let i = 0; i < n; i++) {
       const female = Math.random() < 0.4;
-      const p = { first: pick(['Officer Daniels', 'Officer Reyes', 'Officer Burke', 'Sgt. Holt', 'Officer Kowalski', 'Officer Price']), last: '', gender: female ? 'f' : 'm', model: pick(female ? ROSTER.police_f : ROSTER.police_m), type: 'police', isTarget: false };
+      const p = { first: swat ? pick(['SWAT', 'Tactical', 'Breacher']) + ' ' + (i + 1) : pick(['Officer Daniels', 'Officer Reyes', 'Officer Burke', 'Sgt. Holt', 'Officer Kowalski', 'Officer Price']), last: '', gender: female ? 'f' : 'm', model: pick(female ? ROSTER.police_f : ROSTER.police_m), type: 'police', isTarget: false };
       const front = this.spots.front;
-      const pos = this.nav[0].nearestPoint(front.p.x + i * .45, front.p.z - i * .35);
-      const v = await this.spawnVictim(p, ARCHETYPES.police, { id: 'door', floor: 0, p: pos, yaw: front.yaw, act: 'stand' });
+      const pos = this.nav[0].nearestPoint(front.p.x + (i % 3) * .45, front.p.z - Math.floor(i / 3) * .45 - (i % 2) * .3);
+      const v = await this.spawnVictim(p, arch, { id: 'door', floor: 0, p: pos, yaw: front.yaw, act: 'stand' });
       if (!v) return;
-      v.aware = 1; v.state = 'fight'; v.actor.root.visible = this.k.floor === 0;
+      v.aware = 1; v.state = 'fight'; v.tough = true; v.actor.root.visible = this.k.floor === 0;
     }
   }
 }

@@ -41,6 +41,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 #hud-speed { position: absolute; right: 18px; bottom: 18px; font-size: 22px; color: #ddd; text-shadow: 2px 2px 0 #000; }
 #hud-help { position: absolute; right: 16px; top: 44px; font-size: 12px; color: #999; text-align: right; line-height: 1.5; text-shadow: 1px 1px 0 #000; }
 
+#errbox { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 9999; max-width: 90vw; padding: 8px 12px; background: rgba(40,0,0,0.92); border: 1px solid #a00; color: #fbb; font-size: 13px; line-height: 1.35; cursor: pointer; }
 #log { position: fixed; left: 16px; bottom: 70px; width: 520px; max-width: 70vw; pointer-events: none; font-size: 15px; line-height: 1.35; }
 #log div { margin-top: 4px; text-shadow: 2px 2px 0 #000; animation: logfade 7s forwards; }
 #log .red { color: #ff4040; }

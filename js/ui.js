@@ -29,4 +29,12 @@ export class Labels {
   clear() { for (const el of this.items.values()) el.remove(); this.items.clear(); }
 }
 
+// Show an error on screen instead of failing silently (tap/click to dismiss).
+export function showError(err, note = '') {
+  let box = $('errbox');
+  if (!box) { box = document.createElement('div'); box.id = 'errbox'; box.onclick = () => box.remove(); document.body.appendChild(box); }
+  const msg = (err && (err.message || err.reason?.message || String(err))) || 'Unknown error';
+  box.textContent = `${note ? note + ' ' : ''}Error: ${msg}  (tap to close)`;
+}
+
 export function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

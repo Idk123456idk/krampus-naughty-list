@@ -7,7 +7,7 @@ import { Hub } from './hub.js';
 import { Drive } from './drive.js';
 import { House } from './house.js';
 import { TouchControls } from './touch.js';
-import { $, screen, fade, hud, esc, clearLog } from './ui.js';
+import { $, screen, fade, hud, esc, clearLog, showError, log } from './ui.js';
 import { WEAPONS } from './data.js';
 import { fullName } from './list.js';
 
@@ -89,7 +89,25 @@ class Game {
   async enterHouse(entry) {
     this.job.entry = entry;
     await fade(true);
-    await this.setMode(this.house, this.job);
+    // A house that fails to load (e.g. a dropped download) used to leave the screen black forever.
+    // Clean up and try again; if it keeps failing, put Krampus back at the van instead.
+    for (let attempt = 1; ; attempt++) {
+      try { await this.setMode(this.house, this.job); break; }
+      catch (e) {
+        console.error('House failed to load', e);
+        try { this.house.exit(); } catch (e2) { console.warn(e2); }
+        this.mode = null;
+        await releaseCharacterCache(save.data.skin).catch(() => {});
+        if (attempt < 3) { await new Promise(r => setTimeout(r, 600 * attempt)); continue; }
+        showError(e, 'The house failed to load.');
+        await this.setMode(this.drive, 'to');
+        const parked = this.job.parked;
+        if (parked) { this.drive.car.pos.copy(parked.pos); this.drive.car.heading = parked.heading; this.drive.car.speed = 0; this.drive.car.sync(); }
+        log('Something went wrong getting inside. Try the door again.', 'red');
+        await fade(false);
+        return;
+      }
+    }
     await fade(false);
     this.house.ready = true;
   }
@@ -166,6 +184,9 @@ function pickFlavor(def) {
   const opts = [`${n} won't be making the list next year.`, `Another name scratched out in red. ${n} was very naughty.`, `The neighbours will find ${n} in the morning. Merry Christmas.`, `${n}'s stocking is full of coal. And ${n}.`];
   return opts[Math.floor(Math.random() * opts.length)];
 }
+
+addEventListener('error', (e) => showError(e.error || e.message));
+addEventListener('unhandledrejection', (e) => showError(e.reason));
 
 const game = new Game();
 window.__game = game;

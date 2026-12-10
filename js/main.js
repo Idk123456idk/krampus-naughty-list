@@ -80,7 +80,7 @@ class Game {
   }
   // ---- job flow ---------------------------------------------------------------
   async startJob(job) {
-    this.job = { def: job, kills: [], escaped: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null };
+    this.job = { def: job, kills: [], escaped: [], outside: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null };
     await fade(true);
     screen('');
     await this.setMode(this.drive, 'to');
@@ -115,12 +115,13 @@ class Game {
     await fade(true);
     await this.setMode(this.drive, 'home');
     await fade(false);
+    this.drive.ready = true;
   }
   async finishJob(busted = false) {
     const j = this.job, d = save.data, def = j.def;
     await fade(true);
     this.mode.exit?.();
-    if (this.mode === this.house) await releaseCharacterCache(save.data.skin);
+    if (this.mode === this.house || j.outside.length) await releaseCharacterCache(save.data.skin);
     this.mode = this.hub; await this.hub.enter();
     clearLog();
     const rows = [];

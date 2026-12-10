@@ -12,7 +12,7 @@ import { $, hud, setHud, log, tip, Labels, screen } from './ui.js';
 import { WEAPONS, ARCHETYPES, perks, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, BISECT_TEXT, HEADPOP_TEXT, GUTS_TEXT, BLEED_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
 import { fullName } from './list.js';
 
-const OPEN_DOOR_SECONDS = 1;
+const OPEN_DOOR_SECONDS = 1, PHONE_SECONDS = 2;
 const PISTOL = { id: 'pistol', file: 'Pistol_1', len: 0.3, grip: 0.35, gun: true, kind: 'gun' };
 const MONSTER_WEAPON = () => WEAPONS.find(w => w.id === pick(['axe', 'mace', 'saw', 'pickaxe']));
 
@@ -92,7 +92,7 @@ export class House {
     const houseScale = 1.65;
     this.camDist = 9 * houseScale;
     this.camMaxDist = 13 * houseScale;
-    this.calledCard = false;
+    this.calledCard = false; this.screamed = false;
     // killer
     const w = WEAPONS.find(x => x.id === save.data.weapon);
     const ka = await Actor.create(save.data.skin, 2.1);
@@ -214,7 +214,7 @@ export class House {
     const j = this.job;
     let t;
     if (j.killedTarget) t = `${j.def.first} is crossed off. Finish the rest or leave through a door.`;
-    else if (j.targetEscaped) t = `${j.def.first} escaped. Leave.`;
+    else if (j.targetEscaped) t = `${j.def.first} is outside. Follow through a door.`;
     else t = `Cross off ${fullName(j.def)}`;
     setHud('hud-objective', j.def.address + ' · ' + t);
     const touch = document.documentElement.classList.contains('touch-input');
@@ -387,7 +387,9 @@ export class House {
       this.over = true;
       audio.play('door_open', { vol: 0.6 }); audio.play('jingle_bells_2', { vol: 0.25 });
       j.exitEntry = h.id;
-      j.heat = j.heat || j.escaped.length > 0 || this.policeT >= 0;
+      j.heat = j.heat || this.policeT >= 0 || this.copsArrived;
+      const caller = this.victims.find(v => v.callT > 0 && !['dead', 'escaped', 'stagger'].includes(v.state));
+      if (caller && !j.policeCalled) j.indoorCallT = caller.callT;
       this.later(() => this.game.leaveHouse(), 400);
     } else if (h.id === 'stairsUp' || h.id === 'stairsDown') {
       // handled by goTo crossing floors: just go to the other floor's stair spot
@@ -506,6 +508,7 @@ export class House {
     if (w.crit && Math.random() < w.crit[0]) { dmg *= w.crit[1]; crit = true; }
     if (unaware) { if (v.monster) dmg *= w.backstab || 3; else { dmg = 9999; execution = true; } }
     v.hp -= dmg;
+    this.interruptCall(v);
     this.weaponHitSound(w.kind, dmg > 60 || crit);
     this.blood.burst(hitPos, Math.min(170, (25 + Math.min(dmg, 150) * 0.6) * gore), 2.4 + gore * 0.7, dir, fy);
     if (gore >= 1.2 || crit || w.gun) this.gore.splash(hitPos, dir, 0.35 * gore);
@@ -684,6 +687,7 @@ export class House {
   kill(v, execution, info = {}, cause = 'weapon') {
     const k = this.k, j = this.job, w = cause === 'weapon' ? k.weapon : null;
     const wasAsleep = v.act === 'sleep' || v.act === 'bath';
+    this.interruptCall(v);
     v.state = 'dead'; v.deadT = 0; v.faceDown = Math.random() < 0.5; v.splay = rand(0.6, 1.6); v.twist = rand(-0.5, 0.5); v.bleed = 0;
     if (wasAsleep) { v.deadInBed = true; }
     else v.act = 'stand';
@@ -742,7 +746,6 @@ export class House {
     if (v.cop) this.say(v, pick(COP_LINES), 'alert'); else if (v.monster) this.say(v, pick(MONSTER_LINES), 'alert'); else this.say(v, pick(SPOTTED_LINES), 'alert');
     this.voice(v, 1);
     if (!this.screamed) { this.screamed = true; audio.play('jumpscare2', { vol: 0.5, dur: 2.5 }); }
-    if (this.policeT < 0 && !save.has('cutter') && !v.cop && !v.monster) { this.policeT = 40; log(`${v.p.first} is screaming into a phone. POLICE ARE COMING.`, 'blue'); }
     if (v.cop || v.monster || Math.random() < v.arch.courage) { v.state = 'fight'; }
     else if (v.floor === 0) { v.state = 'flee'; this.goTo(v, 0, this.spots.front.p, true); }
     else {
@@ -752,6 +755,34 @@ export class House {
     }
     // the scream draws the others
     for (const o of this.victims) if (o !== v && o.floor === v.floor && ['idle', 'walk', 'return'].includes(o.state) && o.pos.distanceTo(v.pos) < 12) { this.wake(o); o.state = 'sus'; o.susPos = v.pos.clone(); o.susT = 2; this.goTo(o, o.floor, v.pos, true); this.say(o, `${v.p.first}?!`, 'sus'); }
+  }
+  interruptCall(v) {
+    if (!(v.callT > 0)) return;
+    v.callT = 0; v.callRetry = 2;
+    v.actor.setPhone(false);
+  }
+  updateCall(v, dt) {
+    if (this.job.policeCalled || this.copsArrived || save.has('cutter') || v.cop || v.monster || v.aware < 1 || this.over) {
+      v.callT = 0;
+      return false;
+    }
+    if (v.state === 'stagger') { this.interruptCall(v); return false; }
+    v.callRetry = Math.max(0, (v.callRetry || 0) - dt);
+    if (v.callT > 0) {
+      v.callT = Math.max(0, v.callT - dt);
+      if (v.callT === 0) {
+        this.job.policeCalled = true; this.job.heat = true; this.policeT = 40;
+        log('POLICE ARE COMING.', 'blue');
+        return false;
+      }
+      return true;
+    }
+    if (v.callRetry === 0 && !this.victims.some(o => o !== v && o.callT > 0)) {
+      v.callT = PHONE_SECONDS;
+      log(`${v.p.first} is calling the police!`, 'blue');
+      return true;
+    }
+    return false;
   }
   canSee(v, p) {
     if (v.act === 'sleep' || v.act === 'bath') return false;
@@ -813,7 +844,8 @@ export class House {
       const show = v.actor.root.visible && v.state !== 'dead';
       let text = '', cls = 'name';
       if (show) {
-        if (v.state === 'openingDoor') { text = 'OPENING DOOR'; cls = 'alert'; }
+        if (v.callT > 0) { text = `CALLING POLICE ${v.callT.toFixed(1)}s`; cls = 'alert'; }
+        else if (v.state === 'openingDoor') { text = 'OPENING DOOR'; cls = 'alert'; }
         else if (v.lineT > 0) { text = v.line; cls = v.lineCls || 'name'; }
         else if (v.state === 'fight' || v.state === 'flee' || v.state === 'hide') { text = '!'; cls = 'alert'; }
         else if (v.state === 'sus' || v.aware > 0.3) { text = '?'; cls = 'sus'; }
@@ -971,13 +1003,14 @@ export class House {
         if (v.doorT > 0) break;
         v.state = 'escaped';
         v.actor.root.visible = false;
+        v.actor.setPhone(false);
+        this.job.outside.push({ p: v.p, height: v.height, hp: v.hp, speed: v.arch.speed, callT: v.callT || 0 });
+        v.callT = 0;
         this.job.escaped.push(fullName(v.p));
-        this.job.heat = true;
         audio.play('door_open', { vol: 0.7 });
         log(`${v.p.first} made it out the front door!`, 'blue');
-        if (v.isTarget) { this.job.targetEscaped = true; log(`${fullName(v.p)} GOT AWAY.`, 'red'); }
+        if (v.isTarget) { this.job.targetEscaped = true; log(`${fullName(v.p)} is outside.`, 'red'); }
         this.updateObjective();
-        if (this.policeT < 0 || this.policeT > 20) this.policeT = 20;
         return;
       }
       case 'hide': {
@@ -1047,7 +1080,8 @@ export class House {
     // position: sitting/sleeping victims are placed exactly at their POI
     if (anim === 'sit' || anim === 'sleep' || anim === 'bath') { v.actor.root.position.set(v.poi.p.x, fy, v.poi.p.z); v.actor.root.rotation.y = v.poi.yaw; }
     else this.place(v);
-    v.actor.animate(dt, anim, { ...animOpts, weapon: !!v.actor.weapon && anim !== 'aim', speed: anim === 'run' ? runSpeed : walkSpeed });
+    const phone = this.updateCall(v, dt);
+    v.actor.animate(dt, anim, { ...animOpts, phone, weapon: !!v.actor.weapon && anim !== 'aim', speed: anim === 'run' ? runSpeed : walkSpeed });
   }
   meleeTick(v, dt, face) {
     v.yaw = angleLerp(v.yaw, face, dt * 10);

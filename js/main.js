@@ -7,19 +7,45 @@ import { Hub } from './hub.js';
 import { Drive } from './drive.js';
 import { House } from './house.js';
 import { TouchControls } from './touch.js';
-import { $, screen, fade, hud, esc, clearLog, showError, log } from './ui.js';
+import { $, screen, fade, hud, esc, clearLog, showError, log, gfxNotice } from './ui.js';
 import { WEAPONS } from './data.js';
-import { fullName, makeFreeHouse } from './list.js';
+import { fullName, makeFreeHouse, usePortraitRenderer, portrait } from './list.js';
+
+const RELOAD_ADVICE = `<p>Your coal, upgrades and list are saved.</p>
+  <p>If the screen stays black after reloading, the browser has switched off 3D graphics for this page. Close the
+  browser completely (swipe it away in the app switcher) and open the game again.</p>
+  <button class="btn big" onclick="location.reload()">RELOAD</button>`;
 
 class Game {
   constructor() {
     this.canvas = $('game');
-    this.psx = new PSXRenderer(this.canvas);
+    try { this.psx = new PSXRenderer(this.canvas); }
+    catch (e) {
+      // no WebGL at all: usually the browser blocking it for this page after an earlier graphics crash
+      gfxNotice(`<h1>NO 3D GRAPHICS</h1><p>The browser would not start 3D graphics for the game (${esc(e.message || e)}).</p>${RELOAD_ADVICE}`);
+      throw e;
+    }
+    usePortraitRenderer(this.psx.renderer);
+    // Phones drop a page's graphics when they run low on memory. three.js asks for them back; until they are back
+    // the game holds still, and if they don't come back, say what to do instead of leaving a black screen.
+    this.canvas.addEventListener('webglcontextlost', () => {
+      console.warn('WebGL context lost');
+      this.glLost = true; this.keys.clear();
+      gfxNotice('<h1>THE GRAPHICS CRASHED</h1><p>The browser ran out of graphics memory. Bringing them back...</p>');
+      clearTimeout(this.glT);
+      this.glT = setTimeout(() => { if (this.glLost) gfxNotice(`<h1>THE GRAPHICS CRASHED</h1><p>The browser did not give the graphics back.</p>${RELOAD_ADVICE}`); }, 5000);
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      console.warn('WebGL context restored');
+      this.glLost = false; clearTimeout(this.glT); gfxNotice(null);
+      this.psx.resize();
+    });
     this.keys = new Set();
     this.mouse = { x: 0, y: 0, nx: 0, ny: 0 };
     this.mode = null;
     let pointerType;
     addEventListener('keydown', (e) => {
+      if (e.code === 'KeyL' && (this.paused ? this.pauseView === 'list' : this.canOpenList())) { this.togglePause(!this.paused, 'list'); return; }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         // Escape first closes whatever the mode has open (the leave question); otherwise it pauses
         if (e.code === 'Escape' && !this.paused && this.mode?.cancelModal?.()) return;
@@ -41,31 +67,88 @@ class Game {
     addEventListener('blur', () => this.keys.clear());
     this.touch = new TouchControls(this);
     $('pause-btn').onclick = () => { if (this.canPause()) this.togglePause(); };
+    $('list-btn').onclick = () => { if (this.canOpenList()) this.togglePause(true, 'list'); };
   }
   // ---- pause -------------------------------------------------------------------------
   canPause() { return (this.mode === this.drive || this.mode === this.house) && !!this.mode.ready && !$('hud').classList.contains('hidden') && !$('fade').classList.contains('on'); }
-  togglePause(on = !this.paused) {
+  // free roam, outside: the naughty list can be opened to pick (or change) who you are hunting tonight
+  canOpenList() { return this.canPause() && this.mode === this.drive && !!this.job?.free && !this.drive.choosing && !this.drive.done; }
+  togglePause(on = !this.paused, view = 'menu') {
+    const was = this.paused;
     this.paused = on;
+    this.pauseView = on ? view : null;
     this.keys.clear();
     const box = $('pause');
     box.hidden = !on;
-    if (on) audio.ctx?.suspend(); else audio.ctx?.resume();
+    if (on !== !!was) {
+      if (on) audio.ctx?.suspend(); else audio.ctx?.resume();
+      if (audio.el && !audio.routed) { if (on) audio.el.pause(); else audio.el.play().catch(() => {}); }
+    }
     if (!on) return;
+    if (view === 'list') { this.renderListView(box); return; }
     const j = this.job, chased = j && (j.heat || j.policeCalled);
     const quit = j?.free ? (chased ? 'END THE NIGHT (counts as BUSTED)' : 'END THE NIGHT - back to the lair')
       : chased ? 'ABANDON THE JOB (counts as BUSTED)' : 'ABANDON THE JOB - back to the lair';
+    const target = j?.free && j.target && !j.target.done ? `Hunting ${fullName(j.target)} · ${j.target.address}` : j?.free ? 'Free roam' : '';
     box.innerHTML = `<div class="panel pause-panel"><h1>PAUSED</h1>
-      <div class="sub">${esc(j?.free ? 'Free roam' : j?.def ? `${fullName(j.def)} · ${j.def.address}` : '')}</div>
+      <div class="sub">${esc(target || (j?.def ? `${fullName(j.def)} · ${j.def.address}` : ''))}</div>
       <div class="btns"><button class="btn big" id="p-resume">RESUME</button>
+      ${this.canOpenList() ? '<button class="btn" id="p-list">THE NAUGHTY LIST</button>' : ''}
       <button class="btn" id="p-quit">${esc(quit)}</button></div>
       <div class="hint"><span class="key">ESC / P to resume</span></div></div>`;
     box.querySelector('#p-resume').onclick = () => { audio.play('select_1'); this.togglePause(false); };
+    const list = box.querySelector('#p-list');
+    if (list) list.onclick = () => { audio.play('page_turn', { vol: 0.6 }); this.togglePause(true, 'list'); };
     box.querySelector('#p-quit').onclick = () => {
       // walking away with the police already on the way is a bust; otherwise it ends the job like driving off
       this.togglePause(false);
       this.mode.done = true; if (this.mode === this.house) this.house.over = true;
       this.finishJob(!!chased);
     };
+  }
+  // The naughty list, opened during free roam. Picking a name marks their house; crossing them off pays their bounty.
+  renderListView(box) {
+    const j = this.job, list = save.data.list || [];
+    const open = list.filter(e => !e.done && !e.failed);
+    box.innerHTML = `<div class="panel pause-panel list-panel"><h1>THE NAUGHTY LIST</h1>
+      <div class="sub">Pick a name and their house is marked on the map. Cross them off for the bounty, paid when the night is over.</div>
+      <div class="list">${list.map((e, i) => this.hub.entryHTML(e, i, j.target === e)).join('')}</div>
+      ${open.length ? '' : '<div class="sub">Every name on this list is done. A new list is waiting back at the lair.</div>'}
+      <div class="btns"><button class="btn big" id="l-back">BACK TO THE ROAD</button>
+      ${j.target ? '<button class="btn" id="l-none">NO TARGET - JUST ROAM</button>' : ''}</div>
+      <div class="hint"><span class="key">L / ESC to close</span></div></div>`;
+    box.querySelector('#l-back').onclick = () => { audio.play('select_1'); this.togglePause(false); };
+    const none = box.querySelector('#l-none');
+    if (none) none.onclick = () => { audio.play('cancel'); this.setTarget(null); this.togglePause(false); };
+    box.querySelectorAll('[data-hunt]').forEach(b => b.onclick = () => {
+      audio.play('pencil_scribble', { vol: 0.7 });
+      this.setTarget(list[+b.dataset.hunt]); this.togglePause(false);
+    });
+    for (const [i, e] of list.entries()) portrait(e.model).then(url => { const img = box.querySelector(`#pt-${i}`); if (img && url) img.src = url; });
+  }
+  setTarget(entry) {
+    const j = this.job;
+    if (!j?.free || j.target === entry) return;
+    this.dropTarget();
+    j.target = entry || null;
+    if (entry) log(`${fullName(entry)}. ${entry.address}. ${entry.sin}`, 'red');
+    this.drive.targetChanged();
+  }
+  // a target who ran out of their house and was left behind gets away
+  dropTarget() {
+    const j = this.job, t = j?.target;
+    if (t && !t.done && j.targetEscaped) { t.failed = true; save.write(); }
+    if (j) { j.target = null; j.targetEscaped = false; }
+  }
+  // the hunted name is dead (inside or outside): crossed off for good, paid at the end of the night
+  crossOff(entry) {
+    const j = this.job, d = save.data;
+    if (!entry || entry.done) return;
+    entry.done = true; d.crossed.push(fullName(entry));
+    j.crossed.push(entry);
+    if (j.target === entry) { j.target = null; j.targetEscaped = false; }
+    save.write();
+    this.drive.targetChanged();
   }
   isKeyDown(code) { return this.keys.has(code) || this.touch.isHeld(code); }
   setMouse(e) { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.nx = e.clientX / innerWidth * 2 - 1; this.mouse.ny = -(e.clientY / innerHeight) * 2 + 1; }
@@ -100,7 +183,8 @@ class Game {
     el.firstElementChild.onclick = async () => {
       el.firstElementChild.onclick = null;
       el.querySelector('.blink').textContent = 'Sharpening the knives...';
-      audio.init(); await audio.ctx.resume();
+      // start the music inside the tap itself: phones refuse to start it later otherwise
+      audio.init(); audio.playMusic('hub', 0.4); await audio.ctx.resume();
       await audio.loadAll();
       audio.play('growl', { vol: 0.7 });
       this.setMode(this.hub);
@@ -121,29 +205,26 @@ class Game {
     this.switching = true;
     try { await fn(); } finally { this.switching = false; }
   }
-  // Free roam: the whole county, any house, no list. Only police kills pay; police come when someone gets a call out.
-  startFreeRoam() { return this.transition(() => this._startFreeRoam()); }
-  async _startFreeRoam() {
-    this.job = { free: true, def: null, kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0 };
+  // The night out: the whole county, any house. Hunting a name from the naughty list (picked at the lair or from
+  // the list on the road) pays its bounty; the only other pay is for police. Police come when someone gets a call out.
+  startFreeRoam(target = null) { return this.transition(() => this._startFreeRoam(target)); }
+  async _startFreeRoam(target) {
+    this.job = { free: true, def: null, target, crossed: [], kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0 };
     await fade(true);
     screen('');
     await this.setMode(this.drive, 'free');
     await fade(false);
   }
-  // free roam: who lives in the house you are breaking into is decided at the door
+  // free roam: who lives in the house you are breaking into is decided at the door, unless it is your target's
   prepareFreeHouse(index) {
-    const j = this.job;
-    j.def = makeFreeHouse(index, this.world.houses, (t) => this.hub.canHunt({ tier: t }));
+    const j = this.job, t = j.target;
+    j.targetHere = !!t && !t.done && t.house === index;
+    j.def = j.targetHere ? t : makeFreeHouse(index, this.world.houses, (tier) => this.hub.canHunt({ tier }));
     j.houseIndex = index; j.entry = null; j.exitEntry = null; j.jammed = false; j.lockNoise = false; j.outside = []; j.indoorCallT = 0;
+    j.killedTarget = false;
   }
-  startJob(job) { return this.transition(() => this._startJob(job)); }
-  async _startJob(job) {
-    this.job = { def: job, kills: [], escaped: [], outside: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null };
-    await fade(true);
-    screen('');
-    await this.setMode(this.drive, 'to');
-    await fade(false);
-  }
+  // a name picked from the list at the lair: the night starts with them as the target
+  startJob(job) { return this.startFreeRoam(job); }
   enterHouse(entry) { return this.transition(() => this._enterHouse(entry)); }
   async _enterHouse(entry) {
     this.job.entry = entry;
@@ -159,11 +240,13 @@ class Game {
         await releaseCharacterCache(save.data.skin).catch(() => {});
         if (attempt < 3) { await new Promise(r => setTimeout(r, 600 * attempt)); continue; }
         showError(e, 'The house failed to load.');
-        await this.setMode(this.drive, 'to');
+        await this.setMode(this.drive, this.job.free ? 'free' : 'to', !!this.job.free);
         const parked = this.job.parked;
         if (parked) { this.drive.car.pos.copy(parked.pos); this.drive.car.heading = parked.heading; this.drive.car.speed = 0; this.drive.car.sync(); }
         log('Something went wrong getting inside. Try the door again.', 'red');
+
         await fade(false);
+        this.drive.ready = true;
         return;
       }
     }
@@ -178,38 +261,36 @@ class Game {
     await fade(false);
     this.drive.ready = true;
   }
+  // End of the night: back over the county line, ended from the pause menu, or busted.
   async finishJob(busted = false) {
-    const j = this.job, d = save.data, def = j.def;
+    const j = this.job, d = save.data;
     if (this.finishing) return;
     this.finishing = true;
     if (this.paused) this.togglePause(false);
-    if (j.free) { await this.finishFreeRoam(busted); this.finishing = false; return; }
+    this.dropTarget();
     await fade(true);
     this.mode.exit?.();
-    if (this.mode === this.house || j.outside.length) await releaseCharacterCache(save.data.skin);
+    await releaseCharacterCache(save.data.skin);
     this.mode = this.hub; await this.hub.enter();
     clearLog();
     const rows = [];
     let total = 0;
-    if (j.killedTarget) { rows.push([`${fullName(def)} crossed off`, def.bounty]); total += def.bounty; }
-    const extraKills = j.kills.filter(k => !k.target && !k.cop);
-    if (extraKills.length) { const v = extraKills.length * Math.round(def.bounty * 0.3); rows.push([`Naughty household (${extraKills.length})`, v]); total += v; }
-    const cops = j.kills.filter(k => k.cop).length;
-    if (cops) { rows.push([`Pigs in blankets (${cops} police)`, cops * 35]); total += cops * 35; }
-    if (j.killedTarget && !j.spotted) { const v = Math.round(def.bounty * 0.4); rows.push(['Silent Night (never seen)', v]); total += v; }
-    if (j.overkill) { const v = Math.min(30, j.overkill * 2); rows.push([`Overkill (${j.overkill} mutilations)`, v]); total += v; }
-    if (j.card) { rows.push(['Calling card (coal in the stocking)', 15]); total += 15; }
-    if (j.escaped.length) { const v = -j.escaped.length * 20; rows.push([`Witnesses escaped (${j.escaped.length})`, v]); total += v; }
+    // names crossed off the list pay their bounty, and so does every dead police officer; nobody else pays
+    for (const t of j.crossed) { rows.push([`${fullName(t)} crossed off`, t.bounty]); total += t.bounty; }
+    const others = j.kills.filter(k => !k.cop && !k.target), cops = j.kills.filter(k => k.cop);
+    if (others.length) rows.push([`Bodies left behind (${others.length}) - nobody pays for these`, 0]);
+    if (cops.length) { rows.push([`Pigs in blankets (${cops.length} police)`, cops.length * 35]); total += cops.length * 35; }
     if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
-    if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - bounty seized', 0], ['Bail', -loss]); total = -loss; }
+    if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - every bounty tonight is seized', 0], ['Bail', -loss]); total = -loss; }
     total = Math.max(-d.coal, total);
-    d.coal += total; d.jobs++; d.kills += j.kills.length; d.copKills = (d.copKills || 0) + cops;
-    if (j.killedTarget && !busted) { def.done = true; d.crossed.push(fullName(def)); } else if (!busted && !j.killedTarget) { def.failed = j.targetEscaped || false; }
+    d.coal += total; d.kills += j.kills.length; d.copKills = (d.copKills || 0) + cops.length;
+    if (j.crossed.length) d.jobs += j.crossed.length;
     save.write();
     if (total > 0) audio.play('coins_gather_medium');
-    const title = busted ? 'BUSTED' : j.killedTarget ? 'CROSSED OFF' : j.targetEscaped ? 'THEY GOT AWAY' : 'JOB ABANDONED';
-    const flavor = busted ? 'The cops dragged you out of the van. You were back on the street by midnight, but it cost you.' :
-      j.killedTarget ? pickFlavor(def) : 'The name stays on the list. For now.';
+    const title = busted ? 'BUSTED' : j.crossed.length ? 'CROSSED OFF' : 'THE NIGHT IS OVER';
+    const flavor = busted ? 'They boxed in the van and dragged you out. Everything you earned tonight is evidence now.'
+      : j.crossed.length ? pickFlavor(j.crossed[j.crossed.length - 1])
+      : `${j.houses} ${j.houses === 1 ? 'house' : 'houses'} visited, ${j.kills.length} ${j.kills.length === 1 ? 'name' : 'names'} nobody wrote down. Frostmill County will be talking about this one.`;
     const el = screen(`<div class="center-panel panel"><h1>${title}</h1><div class="flavor">${esc(flavor)}</div>
       ${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="${b < 0 ? 'neg' : ''}">${b >= 0 ? '+' : ''}${b}</span></div>`).join('')}
       <div class="row total"><span>TOTAL</span><span>&#9670; ${total >= 0 ? '+' : ''}${total}</span></div>
@@ -218,61 +299,41 @@ class Game {
     el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.hub.render(); };
     this.finishing = false;
   }
-  async finishFreeRoam(busted) {
-    const j = this.job, d = save.data;
+  async killerDied() {
+    const d = save.data, j = this.job; const loss = Math.round(d.coal * 0.25);
+    d.coal -= loss; d.kills += j?.kills.length || 0;
+    this.dropTarget();
+    // names crossed off tonight stay crossed off; their bounties are lost with the body
+    const dead = j?.crossed || [];
+    save.write();
+    await new Promise(r => setTimeout(r, 1800));
     await fade(true);
     this.mode.exit?.();
     await releaseCharacterCache(save.data.skin);
     this.mode = this.hub; await this.hub.enter();
     clearLog();
-    const rows = [];
-    let total = 0;
-    // free roam is for fun: only killing police pays
-    const civ = j.kills.filter(k => !k.cop), cops = j.kills.filter(k => k.cop);
-    if (civ.length) rows.push([`Bodies left behind (${civ.length}) - nobody pays for these`, 0]);
-    if (cops.length) { rows.push([`Pigs in blankets (${cops.length} police)`, cops.length * 35]); total += cops.length * 35; }
-    if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
-    if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - everything you took is seized', 0], ['Bail', -loss]); total = -loss; }
-    total = Math.max(-d.coal, total);
-    d.coal += total; d.kills += j.kills.length; d.copKills = (d.copKills || 0) + cops.length;
-    save.write();
-    if (total > 0) audio.play('coins_gather_medium');
-    const title = busted ? 'BUSTED' : 'THE NIGHT IS OVER';
-    const flavor = busted ? 'They boxed in the van and dragged you out. Everything you took tonight is evidence now.'
-      : `${j.houses} ${j.houses === 1 ? 'house' : 'houses'} visited, ${j.kills.length} ${j.kills.length === 1 ? 'name' : 'names'} nobody wrote down. Frostmill County will be talking about this one.`;
-    const el = screen(`<div class="center-panel panel"><h1>${title}</h1><div class="flavor">${esc(flavor)}</div>
-      ${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="${b < 0 ? 'neg' : ''}">${b >= 0 ? '+' : ''}${b}</span></div>`).join('')}
-      <div class="row total"><span>TOTAL</span><span>&#9670; ${total >= 0 ? '+' : ''}${total}</span></div>
-      <div class="btns"><button class="btn big" id="cont">BACK TO THE LAIR</button></div></div>`);
-    await fade(false);
-    el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.hub.render(); };
-  }
-  async killerDied() {
-    const d = save.data; const loss = Math.round(d.coal * 0.25);
-    d.coal -= loss; if (!this.job?.free) d.jobs++; d.kills += this.job?.kills.length || 0;
-    const def = this.job?.free ? null : this.job?.def, dead = this.job?.killedTarget && def && !def.done;
-    if (dead) { def.done = true; d.crossed.push(fullName(def)); }
-    save.write();
-    await new Promise(r => setTimeout(r, 1800));
-    await fade(true);
-    this.mode.exit?.();
-    if (this.mode === this.house) await releaseCharacterCache(save.data.skin);
-    this.mode = this.hub; await this.hub.enter();
-    clearLog();
-    const el = screen(`<div class="center-panel panel"><h1>YOU WERE PUT DOWN</h1><div class="flavor">Krampus doesn't stay dead. But it costs coal to crawl back out of the snow.${dead ? ` ${esc(def.first)} is still crossed off, but nobody pays a dead Krampus.` : ''}</div>
+    const el = screen(`<div class="center-panel panel"><h1>YOU WERE PUT DOWN</h1><div class="flavor">Krampus doesn't stay dead. But it costs coal to crawl back out of the snow.${dead.length ? ` ${esc(dead.map(t => t.first).join(', '))} ${dead.length > 1 ? 'are' : 'is'} still crossed off, but nobody pays a dead Krampus.` : ''}</div>
       <div class="row total"><span>Lost</span><span class="neg">&#9670; -${loss}</span></div>
       <div class="btns"><button class="btn big" id="cont">RISE AGAIN</button></div></div>`);
     await fade(false);
     el.querySelector('#cont').onclick = () => { audio.play('growl', { vol: 0.6 }); this.hub.render(); };
   }
   loop(t) {
-    const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t;
-    this.touch.update();
-    if (this.mode) {
-      if (!this.paused) this.mode.update(dt * (this.timeScale || 1));
-      if (this.mode.scene) this.psx.render(this.mode.scene, this.mode.camera);
-    }
+    // the next frame is asked for first: one error in a frame used to stop the loop for good, freezing the
+    // game on whatever was on screen (black, if it happened behind a fade)
     requestAnimationFrame((t2) => this.loop(t2));
+    const dt = Math.min(0.05, (t - this.last) / 1000); this.last = t;
+    try {
+      this.touch.update();
+      if (this.mode && !this.glLost) {
+        if (!this.paused) this.mode.update(dt * (this.timeScale || 1));
+        if (this.mode.scene) this.psx.render(this.mode.scene, this.mode.camera);
+      }
+    } catch (e) {
+      // report each different error once instead of sixty times a second
+      const msg = String(e?.message || e);
+      if (msg !== this.lastFrameError) { this.lastFrameError = msg; console.error(e); showError(e); }
+    }
   }
 }
 function pickFlavor(def) {

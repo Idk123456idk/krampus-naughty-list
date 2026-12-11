@@ -38,3 +38,12 @@ export function showError(err, note = '') {
 }
 
 export function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+// A message over everything about the graphics (lost or blocked). Pass nothing to take it away.
+export function gfxNotice(html) {
+  let box = $('gfx');
+  if (!html) { box?.remove(); return null; }
+  if (!box) { box = document.createElement('div'); box.id = 'gfx'; document.body.appendChild(box); }
+  box.innerHTML = `<div class="panel">${html}</div>`;
+  return box;
+}

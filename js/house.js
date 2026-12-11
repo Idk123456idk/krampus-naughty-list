@@ -1,6 +1,6 @@
 // Point-and-click house invasion. Cutaway PSX camera, click to walk / attack / use.
 import * as THREE from 'three';
-import { rand, randi, pick, clamp, lerp, angleLerp } from './assets.js';
+import { rand, randi, pick, clamp, lerp, angleLerp, freeGPU } from './assets.js';
 import { Actor } from './actor.js';
 import { furnishHouse } from './interior.js';
 import { Ragdoll } from './ragdoll.js';
@@ -108,8 +108,8 @@ export class House {
     // victims
     this.victims = [];
     const def = job.def;
-    // free roam: a random household with nobody singled out
-    const people = [{ ...def, isTarget: !job.free }, ...def.extras.map(e => ({ ...e, isTarget: false }))];
+    // free roam: a random household with nobody singled out, unless this is the house of the name you picked
+    const people = [{ ...def, isTarget: !job.free || !!job.targetHere }, ...def.extras.map(e => ({ ...e, isTarget: false }))];
     const free = [...this.points];
     const doorDistance = p => Math.min(p.p.distanceTo(spot.p), p.p.distanceTo(this.spots.front.p));
     const takePoi = pred => {
@@ -190,6 +190,7 @@ export class House {
     this.labels.clear(); tip('');
     this.setClip(false);
     this.scene.remove(this.root);
+    freeGPU(this.root);
     this.gore.clear();
     this.root = null;
     this.shell = null;
@@ -217,7 +218,8 @@ export class House {
     if (j.free) {
       const alive = this.victims.filter(v => !v.cop && v.state !== 'dead' && v.state !== 'escaped');
       const hiding = alive.filter(v => v.hidden).length;
-      setHud('hud-objective', `${j.def.address} · FREE ROAM · ${alive.length ? `${alive.length} left inside${hiding ? ` (${hiding} hiding)` : ''}` : 'nobody left alive'}`);
+      const goal = !j.targetHere ? 'FREE ROAM' : j.killedTarget ? `${j.def.first} is crossed off` : j.targetEscaped ? `${j.def.first} ran outside` : `Cross off ${fullName(j.def)}`;
+      setHud('hud-objective', `${j.def.address} · ${goal} · ${alive.length ? `${alive.length} left inside${hiding ? ` (${hiding} hiding)` : ''}` : 'nobody left alive'}`);
       setHud('hud-prompt', document.documentElement.classList.contains('touch-input') ? 'TAP LEAVE TO GET OUT' : 'PRESS X TO LEAVE');
       setHud('hud-coal', String(save.data.coal));
       return;
@@ -763,8 +765,9 @@ export class House {
     if (j.free && v.cop) log('Pig in a blanket. +35', 'gold');
     if (v.isTarget) {
       j.killedTarget = true;
+      if (j.free) this.game.crossOff((save.data.list || []).find(e => e.id === v.p.id));
       audio.play('pencil_scribble', { vol: 0.8 });
-      log(`${fullName(v.p)} - CROSSED OFF THE LIST. +${j.def.bounty}`, 'gold');
+      log(`${fullName(v.p)} - CROSSED OFF THE LIST. +${j.def.bounty}${j.free ? ' at the end of the night' : ''}`, 'gold');
       this.game.psx.postMat.uniforms.uRed.value = 0.6;
     }
     bloodFlash(0.6); addShake(0.8);

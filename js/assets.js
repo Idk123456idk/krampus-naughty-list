@@ -91,12 +91,32 @@ export function loadGLB(url, onProgress) {
 
 export function loadTexture(url) {
   if (!cache.has(url)) cache.set(url, texLoader.loadAsync(url).then(t => { t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; return crunchTexture(t); }));
-  return cache.get(url);
+  const pending = cache.get(url);
+  pending.catch(() => { if (cache.get(url) === pending) cache.delete(url); });
+  return pending;
+}
+
+// Free the graphics memory a scene's meshes and textures take, keeping everything needed to draw it again.
+// three.js uploads them again the next time the scene is drawn. Used for the scene you are not in (the county
+// while you are inside a house, the house once you leave it), so phones never hold both at once.
+export function freeGPU(root) {
+  if (!root) return;
+  const geometries = new Set(), textures = new Set();
+  root.traverse(o => {
+    if (o.geometry) geometries.add(o.geometry);
+    for (const m of o.material ? [].concat(o.material) : []) for (const v of Object.values(m)) if (v?.isTexture) textures.add(v);
+  });
+  for (const g of geometries) g.dispose();
+  for (const t of textures) t.dispose();
 }
 
 export function cloneScene(obj) { return SkeletonUtils.clone(obj); }
 
-export async function fetchJSON(url) { const r = await fetch(url); return r.json(); }
+export async function fetchJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw Error(`${url}: HTTP ${r.status}`);
+  return r.json();
+}
 
 export const rand = (a, b) => a + Math.random() * (b - a);
 export const randi = (a, b) => Math.floor(rand(a, b + 1));

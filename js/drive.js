@@ -11,6 +11,7 @@ import { WEAPONS, CARS, perks, weaponDamage } from './data.js';
 import { buildVillage } from './village.js';
 import { outsideEntry } from './interior.js';
 import { pickLock } from './lockpick.js';
+import { Ragdoll } from './ragdoll.js';
 
 const CAR_R = 1.15, CAR_OFF = 1.5;      // a car is two circles, front and back
 const MAP_R = 95, MAP_M = 260;           // minimap radius in px, metres shown to the rim
@@ -233,36 +234,40 @@ export class Drive {
     const def = CARS.find(c => c.id === save.data.car) || CARS[0];
     return (save.has('chains') ? 26 : 20) * (def.speed || 1);
   }
-  async enter(dir) {
+  // dir: 'to' (drive to the job), 'home' (getting away after it) or 'free' (free roam). back: coming out of a house.
+  async enter(dir, back = dir === 'home') {
     this.ready = false;
     if (!this.group) await this.setup();
-    const g = this.game, job = g.job;
-    this.dir = dir; this.done = false; this.arrived = false; this.busy = false; this.jolt = 0; this.choosing = false;
-    if (dir === 'to') job.carDamage = 0;
+    const g = this.game, job = g.job, free = dir === 'free';
+    this.dir = dir; this.free = free; this.leftStart = back; this.done = false; this.arrived = false; this.busy = false; this.jolt = 0; this.choosing = false; this.loseT = 0; this.nearIdx = -1;
+    if (!back) job.carDamage = 0;
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
     this.scene.add(this.group);
     this.scene.fog = new THREE.Fog(0x0b0e1a, 14, 135); this.scene.background = new THREE.Color(0x0b0e1a);
     if (this.car) this.group.remove(this.car.obj);
     this.car = new Car(await this.loadCar(save.data.car)); this.group.add(this.car.obj);
-    const house = g.world.houses[job.def.house];
+    // in free roam the house is whichever one you last came out of (none at the start of the night)
+    const house = free ? (back ? g.world.houses[job.houseIndex] : null) : g.world.houses[job.def.house];
     this.address = house;
-    this.house = new THREE.Vector3(house.pos[0], 0, house.pos[2]);
+    this.house = house ? new THREE.Vector3(house.pos[0], 0, house.pos[2]) : new THREE.Vector3(1e6, 0, 1e6);
     this.houseR = 17;
-    if (dir === 'to') { this.car.pos.copy(g.world.village.start); this.car.heading = g.world.village.heading; this.placeField(house); this.dest = this.field.pos; }
-    else { this.car.pos.copy(job.parked.pos); this.car.heading = job.parked.heading; this.dest = g.world.village.start; this.field.root.visible = false; }
+    if (!back) { this.car.pos.copy(g.world.village.start); this.car.heading = g.world.village.heading; }
+    else { this.car.pos.copy(job.parked.pos); this.car.heading = job.parked.heading; }
+    if (dir === 'to') { this.placeField(house); this.dest = this.field.pos; }
+    else { this.dest = g.world.village.start; this.field.root.visible = false; }
     this.car.speed = 0; this.car.sync();
     this.beacon.visible = dir === 'to';
     this.beacon.position.set(this.house.x, 7, this.house.z);
     // A completed call triggers the police pursuit.
     for (const c of this.cops) this.group.remove(c.car.obj);
     this.cops = []; this.copWave = 0; this.copWaveT = -1;
-    if (dir === 'home' && (job.heat || job.policeCalled)) {
+    if (back && (job.heat || job.policeCalled)) {
       this.rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
       await this.copsWave(true);
-      log('Sirens. Someone talked. LOSE THEM - get back to the county line.', 'blue');
+      log(free ? 'Sirens. Someone talked. Shake them off, or get back to the county line.' : 'Sirens. Someone talked. LOSE THEM - get back to the county line.', 'blue');
     }
     hud(true); $('hud-arrow').style.display = 'block'; $('hud-van').style.display = 'block'; $('minimap').style.display = 'block';
-    setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : `Get back to the ${g.world.village.startName || 'county line'}`);
+    setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : free ? 'FREE ROAM · break into any house' : `Get back to the ${g.world.village.startName || 'county line'}`);
     setHud('hud-coal', String(save.data.coal)); setHud('hud-timer', ''); $('hud-hp').style.display = 'none'; setHud('hud-weapon', '');
     this.carHelp();
     $('hud-help').style.whiteSpace = 'pre';
@@ -273,20 +278,92 @@ export class Drive {
     audio.playMusic('drive', 0.35);
     this.camPos = this.car.pos.clone().add(this.car.fwd().multiplyScalar(-9)).add(new THREE.Vector3(0, 4, 0));
     if (dir === 'to') log(`${fullName(job.def)}. ${job.def.address}. ${job.def.sin}`, 'red');
+    if (free && !back) log('Free roam. Stop the van next to any house and press E to break in.', 'red');
 
     // walked here? then you come out of the house on foot and have to get back to the van
-    if (dir === 'home' && job.parked.foot) {
+    if (back && job.parked.foot) {
       audio.stopLoop('engine');
       await this.getOut();
       if (this.foot) { this.foot.pos.copy(outsideEntry(house, job.exitEntry || job.entry || 'front')); this.collideFoot(this.foot.pos); this.camPos.copy(this.foot.pos).add(new THREE.Vector3(0, 8.5, 7.5)); }
       log('The van is where you left it. Get back to it.', 'red');
     }
-    if (dir === 'home') await this.spawnOutside(job);
+    if (back) await this.spawnOutside(job);
+    // free roam: they are out on the street now, not waiting by the next house you visit
+    if (free) job.outside = [];
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.foot ? this.foot.pos : this.car.pos);
-    this.ready = dir !== 'home';
+    this.ready = !back;
+  }
+  // ---- free roam ---------------------------------------------------------------------
+  // the house you are standing (or parked) next to, -1 for none
+  nearestHouse(me) {
+    const r = this.foot ? 16 : 20;
+    let best = -1, bd = r * r;
+    for (const [i, h] of this.game.world.houses.entries()) {
+      const d = (h.pos[0] - me.x) ** 2 + (h.pos[2] - me.z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+  canEnterFree() {
+    const job = this.game.job;
+    return this.free && !this.choosing && !this.done && this.nearIdx >= 0 && !job.visited.includes(this.nearIdx) && (this.foot || Math.abs(this.car.speed) < 0.6);
+  }
+  atStart() { const s = this.game.world.village.start, me = this.foot ? this.foot.pos : this.car.pos; return Math.hypot(me.x - s.x, me.z - s.z) < 16; }
+  canGoHome() { return this.free && this.leftStart && !this.foot && !this.choosing && !this.done && this.atStart() && Math.abs(this.car.speed) < 0.6; }
+  startFreeHouse() {
+    const g = this.game, idx = this.nearIdx;
+    g.prepareFreeHouse(idx);
+    const house = g.world.houses[idx];
+    this.address = house; this.house = new THREE.Vector3(house.pos[0], 0, house.pos[2]);
+    this.chooseEntry();
+  }
+  askEndNight() {
+    this.choosing = true;
+    const el = screen(`<div class="choice panel"><div class="q">End the night and drive back to the lair?</div>
+      <button class="btn" id="n-yes">YES - COUNT THE COAL</button><button class="btn" id="n-no">NOT YET</button></div>`);
+    el.querySelector('#n-yes').onclick = () => { screen(''); this.choosing = false; this.done = true; audio.play('Car_Parking_Brake', { vol: 0.7 }); this.game.finishJob(false); };
+    el.querySelector('#n-no').onclick = () => { screen(''); this.choosing = false; };
+  }
+  updateFree(dt, me, interact, enter) {
+    const g = this.game, job = g.job;
+    if ((this.nearT = (this.nearT || 0) - dt) <= 0) { this.nearT = 0.2; this.nearIdx = this.nearestHouse(me); }
+    const house = this.nearIdx >= 0 ? g.world.houses[this.nearIdx] : null;
+    const visited = house && job.visited.includes(this.nearIdx), stopped = Math.abs(this.car.speed) < 0.6;
+    if (!this.atStart()) this.leftStart = true;
+    // with the police on you, the county line is a way out
+    if (this.cops.length && this.leftStart && !this.foot && this.atStart()) {
+      this.done = true; audio.play('Car_Parking_Brake', { vol: 0.7 });
+      log('You make it over the county line. The sirens stop at the sign.', 'red');
+      g.finishJob(false); return;
+    }
+    let prompt = '';
+    if (this.choosing) prompt = '';
+    else if (this.foot) {
+      if (house) prompt = visited ? `${house.name} - ALREADY VISITED` : `${enter}BREAK IN · ${house.name}`;
+      if (this.nearVan()) prompt += (prompt ? '   ' : '') + interact + 'GET IN THE VAN';
+    } else if (this.atStart() && this.leftStart) prompt = this.cops.length ? '' : stopped ? interact + 'GO HOME (END THE NIGHT)' : 'STOP HERE TO END THE NIGHT';
+    else if (house) prompt = visited ? `${house.name} - already visited` : stopped ? `${interact}BREAK IN · ${house.name}` : `${house.name} - STOP THE VAN`;
+    setHud('hud-prompt', prompt);
+    $('hud-arrow').style.display = this.cops.length ? 'block' : 'none';
+    // shake the police off: stay well away from every cruiser long enough and they give up
+    if (this.cops.length && !this.done) {
+      let nearest = Infinity;
+      for (const c of this.cops) nearest = Math.min(nearest, Math.hypot(c.car.pos.x - me.x, c.car.pos.z - me.z));
+      if (nearest > 170) this.loseT += dt; else this.loseT = 0;
+      if (this.loseT > 0) setHud('hud-timer', `COPS ${this.cops.length} · ${Math.round(nearest)}m · LOSING THEM ${Math.ceil(15 - this.loseT)}`);
+      if (this.loseT >= 15) {
+        for (const c of this.cops) this.group.remove(c.car.obj);
+        this.cops = []; this.loseT = 0;
+        for (const s of this.sirens) s.intensity = 0;
+        job.heat = false; job.policeCalled = false;
+        setHud('hud-timer', '');
+        log('The sirens fade into the trees. You lost them.', 'red');
+      }
+    }
   }
 
+  // ---- residents who got out of the house ------------------------------------------------
   async spawnOutside(job) {
     const entry = outsideEntry(this.address, 'front');
     const road = this.nearestRoad(entry.x, entry.z);
@@ -296,19 +373,20 @@ export class Drive {
       const pos = entry.clone().add(new THREE.Vector3((i % 3 - 1) * 0.65, 0, Math.floor(i / 3) * 0.8));
       this.collideFoot(pos);
       const npc = { ...record, actor, pos, goal: goal.clone(), road, yaw: 0, dead: false,
-        callT: job.policeCalled ? 0 : record.callT > 0 ? record.callT : 2, key: 'out-' + i };
+        callT: job.policeCalled ? 0 : record.callT > 0 ? record.callT : 2, key: 'out-' + i + '-' + performance.now() };
       this.group.add(actor.root);
       actor.root.position.copy(pos);
       actor.animate(0, 'idle', { phone: npc.callT > 0 });
       this.outside.push(npc);
     }
   }
-  completeOutsideCall() {
+  completeOutsideCall(who) {
     const job = this.game.job;
     if (job.policeCalled || job.heat) return;
     job.policeCalled = true; job.heat = true;
     this.rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
-    log('POLICE ARE COMING.', 'blue');
+    log(who ? `${who} got through. POLICE ARE COMING.` : 'POLICE ARE COMING.', 'blue');
+    audio.play('synth_warning', { vol: 0.45 });
     this.copsWave(true).catch(console.error);
   }
   updateOutside(dt) {
@@ -317,29 +395,35 @@ export class Drive {
       job.indoorCallT = Math.max(0, job.indoorCallT - dt);
       if (job.indoorCallT === 0) this.completeOutsideCall();
     }
+    const threat = this.foot ? this.foot.pos : this.car.pos;
     for (const npc of this.outside) {
       if (npc.dead) {
         npc.deadT += dt;
-        npc.actor.animate(dt, 'dead', { deadT: npc.deadT });
+        if (npc.ragdoll) npc.ragdoll.update(dt);
+        else npc.actor.animate(dt, 'dead', { deadT: npc.deadT, faceDown: npc.faceDown });
         continue;
       }
       if (npc.callRetry > 0) npc.callRetry = Math.max(0, npc.callRetry - dt);
       if (!job.policeCalled && !job.heat && !(npc.callRetry > 0)) {
         if (!(npc.callT > 0)) npc.callT = 2;
         npc.callT = Math.max(0, npc.callT - dt);
-        if (npc.callT === 0) this.completeOutsideCall();
+        if (npc.callT === 0) this.completeOutsideCall(npc.p.first);
       } else npc.callT = 0;
       const dx = npc.goal.x - npc.pos.x, dz = npc.goal.z - npc.pos.z;
       const distance = Math.hypot(dx, dz);
       if (distance < 0.8 && npc.road?.links.length) {
+        // run down the street, away from Krampus (or his van)
         const choices = npc.road.links.filter(next => next !== npc.lastRoad);
-        const next = pick(choices.length ? choices : npc.road.links);
+        const opts = choices.length ? choices : npc.road.links;
+        const far = n => (n.x - threat.x) ** 2 + (n.z - threat.z) ** 2;
+        const next = Math.random() < 0.8 ? opts.reduce((a, b) => far(a) >= far(b) ? a : b) : pick(opts);
         npc.lastRoad = npc.road; npc.road = next;
         npc.goal.set(next.x, 0, next.z);
       }
+      // stopping to make the call: they slow to a stagger while they dial
       const moving = distance > 0.8;
       if (moving) {
-        const step = Math.min(distance, npc.speed * dt);
+        const step = Math.min(distance, npc.speed * (npc.callT > 0 ? 0.45 : 1) * dt);
         const before = npc.pos.clone();
         npc.pos.x += dx / distance * step; npc.pos.z += dz / distance * step;
         this.collideFoot(npc.pos);
@@ -352,25 +436,53 @@ export class Drive {
         npc.yaw = angleLerp(npc.yaw, Math.atan2(npc.pos.x - before.x, npc.pos.z - before.z), 1 - Math.exp(-dt * 10));
       }
       npc.actor.root.position.copy(npc.pos); npc.actor.root.rotation.y = npc.yaw;
-      npc.actor.animate(dt, moving ? 'run' : 'idle', { speed: npc.speed, phone: npc.callT > 0 });
+      const raise = npc.callT > 0 ? Math.min(1, (2 - npc.callT) / 0.6) : 0;
+      npc.actor.animate(dt, moving ? (npc.callT > 0 ? 'walk' : 'run') : 'idle', { speed: npc.speed, phone: raise });
     }
   }
-  damageOutside(npc, damage) {
+  // dir/speed: where the blow (or the van) sends the body
+  damageOutside(npc, damage, dir = null, speed = 0) {
     if (npc.dead) return;
     npc.hp -= damage;
     npc.callT = 0; npc.callRetry = 2; npc.actor.setPhone(false);
     if (npc.hp > 0) return;
-    npc.dead = true; npc.deadT = 0;
+    npc.dead = true; npc.deadT = 0; npc.faceDown = Math.random() < 0.5;
     const job = this.game.job, name = fullName(npc.p);
     const index = job.escaped.indexOf(name);
     if (index >= 0) job.escaped.splice(index, 1);
-    job.kills.push({ name, target: npc.p.isTarget, cop: false });
+    const pay = Math.round((job.def?.bounty || 30) * 0.3);
+    job.kills.push({ name, target: npc.p.isTarget, cop: false, pay });
     if (npc.p.isTarget) {
       job.killedTarget = true; job.targetEscaped = false;
       log(`${name} - CROSSED OFF THE LIST.`, 'gold');
-    }
+      audio.play('pencil_scribble', { vol: 0.8 });
+    } else log(job.free ? `${name} - naughty. +${pay}` : `${name} won't be telling anyone.`, job.free ? 'gold' : 'red');
+    audio.play(speed > 8 ? 'crunch_splat' : 'crunch_splat_2', { vol: 0.8 });
     this.outsideLabels.remove(npc.key);
+    // go limp: the ragdoll lands on the snow (no house surfaces out here, just the ground height)
+    try {
+      npc.ragdoll = new Ragdoll(npc.actor, { floorY: this.surface(npc.pos.x, npc.pos.z) });
+      if (dir) {
+        const l = Math.hypot(dir.x, dir.z) || 1, d = new THREE.Vector3(dir.x / l, 0, dir.z / l);
+        npc.ragdoll.push(d.clone().setY(speed > 6 ? 0.5 : 0.2).normalize(), Math.min(14, speed * 0.6));
+        npc.ragdoll.impulse(npc.actor.boneWorld('Spine2'), d, speed);
+      }
+    } catch (e) { console.warn('ragdoll', e); npc.ragdoll = null; }
+    this.bloodStain(npc.pos, speed > 6 ? 1.3 : 0.8);
   }
+  // a dark patch in the snow where someone died
+  bloodStain(pos, size) {
+    if (!this.stainMat) this.stainMat = new THREE.MeshBasicMaterial({ color: 0x4a0006, transparent: true, opacity: 0.85, depthWrite: false });
+    this.stains = this.stains || [];
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(new THREE.CircleGeometry(size * rand(0.4, 0.8), 10), this.stainMat);
+      m.rotation.x = -Math.PI / 2;
+      const x = pos.x + rand(-0.6, 0.6) * size, z = pos.z + rand(-0.6, 0.6) * size;
+      m.position.set(x, this.surface(x, z) + 0.03 + i * 0.002, z);
+      this.group.add(m); this.stains.push(m);
+    }
+  }
+  // running people over: fast enough and they go flying, slow and it just hurts
   outsideContacts() {
     const car = this.car, speed = Math.abs(car.speed);
     if (speed < 2 || this.foot) return;
@@ -380,7 +492,16 @@ export class Drive {
       const delta = npc.pos.clone().sub(car.pos);
       const along = clamp(delta.dot(forward), -CAR_OFF, CAR_OFF);
       delta.addScaledVector(forward, -along); delta.y = 0;
-      if (delta.lengthSq() <= (CAR_R + 0.35) ** 2) this.damageOutside(npc, npc.hp);
+      if (delta.lengthSq() > (CAR_R + 0.35) ** 2) continue;
+      const dir = forward.clone().multiplyScalar(Math.sign(car.speed));
+      audio.play('harsh_thud', { vol: Math.min(1, speed / 12) });
+      if (speed > 5) { this.damageOutside(npc, npc.hp, dir, speed); this.jolt = Math.max(this.jolt, 0.35); }
+      else {
+        this.damageOutside(npc, speed * 12, dir, speed);
+        // knocked aside
+        const side = delta.lengthSq() > 1e-4 ? delta.normalize() : new THREE.Vector3(forward.z, 0, -forward.x);
+        npc.pos.addScaledVector(side, 0.8); this.collideFoot(npc.pos);
+      }
     }
   }
   // ---- police cruisers ---------------------------------------------------------------
@@ -508,7 +629,7 @@ export class Drive {
   }
   nearHouse() { const p = this.foot ? this.foot.pos : this.car.pos; return Math.hypot(p.x - this.house.x, p.z - this.house.z) < this.houseR; }
   nearVan() { return this.foot && Math.hypot(this.foot.pos.x - this.car.pos.x, this.foot.pos.z - this.car.pos.z) < 3.8; }
-  canEnterHouse() { return this.dir === 'to' && this.nearHouse() && this.parked(); }
+  canEnterHouse() { return this.free ? this.canEnterFree() : this.dir === 'to' && this.nearHouse() && this.parked(); }
   stop() { if (this.foot) { this.foot.goal = null; this.foot.target = null; } }
   surfaceAt(x, z) { return this.surface(x, z); }
   groundAt(e) {
@@ -583,19 +704,36 @@ export class Drive {
       swing.t += dt;
       if (!swing.hit && swing.t >= swing.duration * 0.5) {
         swing.hit = true;
-        if (f.pos.distanceTo(swing.target.pos) <= w.reach + 0.5) this.damageOutside(swing.target, weaponDamage(w, save.data.upgrades));
+        if (f.pos.distanceTo(swing.target.pos) <= w.reach + 0.5) {
+          const t = swing.target;
+          audio.play(pick(['splat_quick', 'splat_double_quick', 'crunch_quick']), { vol: 0.7 });
+          this.damageOutside(t, weaponDamage(w, save.data.upgrades), t.pos.clone().sub(f.pos), 4);
+        }
       }
     }
     if (f.goal) {
       const dx = f.goal.x - f.pos.x, dz = f.goal.z - f.pos.z, d = Math.hypot(dx, dz);
       if (d < 0.15) { f.goal = null; f.run = false; }
       else {
-        const before = f.pos.clone();
-        f.pos.x += dx / d * Math.min(d, speed * dt); f.pos.z += dz / d * Math.min(d, speed * dt);
-        this.collideFoot(f.pos);
-        f.yaw = angleLerp(f.yaw, Math.atan2(dx, dz), 1 - Math.exp(-dt * 12));
+        const before = f.pos.clone(), s = Math.min(d, speed * dt);
         moving = true;
-        if (f.pos.distanceTo(before) < speed * dt * 0.15) { f.stuckT = (f.stuckT || 0) + dt; if (f.stuckT > 0.4) { f.goal = null; f.stuckT = 0; } } else f.stuckT = 0;
+        if (f.slideT > 0) {
+          // stepping sideways around whatever was in the way (the van, a fence), until the way ahead is open
+          const probe = f.pos.clone(); probe.x += dx / d * s; probe.z += dz / d * s; this.collideFoot(probe);
+          f.slideT = probe.distanceTo(f.pos) > s * 0.6 ? 0 : Math.max(0.05, f.slideT - dt * 0.2);
+          f.pos.x += dz / d * s * f.side; f.pos.z -= dx / d * s * f.side; this.collideFoot(f.pos);
+          f.yaw = angleLerp(f.yaw, Math.atan2(dz * f.side, -dx * f.side), 1 - Math.exp(-dt * 12));
+          if (f.pos.distanceTo(before) < s * 0.15) { f.side = -f.side; f.slideT = 0.9; if ((f.stuckT = (f.stuckT || 0) + 1) > 3) { f.slideT = 0; f.stuckT = 0; f.goal = null; f.target = null; } }
+        } else {
+          f.pos.x += dx / d * s; f.pos.z += dz / d * s;
+          this.collideFoot(f.pos);
+          f.yaw = angleLerp(f.yaw, Math.atan2(dx, dz), 1 - Math.exp(-dt * 12));
+          if (f.pos.distanceTo(before) < s * 0.15) {
+            f.pos.copy(before);
+            if (f.target) { f.side = f.side || (Math.random() < 0.5 ? -1 : 1); f.slideT = 0.6; }
+            else if ((f.stuckT = (f.stuckT || 0) + dt) > 0.4) { f.goal = null; f.stuckT = 0; }
+          } else f.stuckT = 0;
+        }
       }
     }
     if (moving) { f.stepT -= dt; if (f.stepT <= 0) { f.stepT = run ? 0.3 : 0.5; audio.play('foley_footstep_vinyl_' + (1 + Math.floor(Math.random() * 4)), { vol: run ? 0.3 : 0.16, rate: 0.6 }); } }
@@ -617,6 +755,8 @@ export class Drive {
     this.ready = false;
     for (const npc of this.outside) npc.actor.dispose();
     this.outside = []; this.outsideLabels.clear();
+    for (const m of this.stains || []) { this.group.remove(m); m.geometry.dispose(); }
+    this.stains = [];
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
     for (const c of this.cops) this.group.remove(c.car.obj);
     this.cops = [];
@@ -630,8 +770,15 @@ export class Drive {
   onKey(e) {
     if (e.code === 'KeyH') audio.play('Car_Horn', { vol: 0.6 });
     if (this.choosing || this.done || this.busy) return;
-    if (e.code === 'KeyE') { if (!this.foot) { if (this.dir === 'to' && this.parked()) this.chooseEntry(); else this.getOut(); } else if (this.nearVan()) this.getIn(); }
-    if (e.code === 'KeyF' && this.foot && this.canEnterHouse()) { this.stop(); this.chooseEntry(); }
+    if (e.code === 'KeyE') {
+      if (!this.foot) {
+        if (this.dir === 'to' && this.parked()) this.chooseEntry();
+        else if (this.canEnterFree()) this.startFreeHouse();
+        else if (this.canGoHome()) this.askEndNight();
+        else this.getOut();
+      } else if (this.nearVan()) this.getIn();
+    }
+    if (e.code === 'KeyF' && this.foot && this.canEnterHouse()) { this.stop(); if (this.free) this.startFreeHouse(); else this.chooseEntry(); }
   }
   chooseEntry() {
     this.choosing = true;
@@ -785,6 +932,8 @@ export class Drive {
       F.beam.visible = !parked;
       if (parked && !this.wasParked) audio.play('Car_Parking_Brake', { vol: 0.6 });
       this.wasParked = parked;
+    } else if (this.free) {
+      if (!this.done) this.updateFree(dt, me, interact, enter);
     } else if (!this.done) {
       setHud('hud-prompt', this.nearVan() ? interact + 'GET IN THE VAN' : `${Math.round(dist)}m to the county line`);
       if (dist < 14) { this.done = true; audio.play('Car_Parking_Brake', { vol: 0.7 }); g.finishJob(false); }

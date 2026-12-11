@@ -134,10 +134,11 @@ export class TouchControls {
         view === 'house' ? 'TAP TO MOVE / USE' : '');
     }
     if (view === 'car') {
-      setHud('touch-van', drive.dir === 'to' && drive.parked() ? 'START JOB' : 'GET OUT');
+      setHud('touch-van', drive.dir === 'to' && drive.parked() ? 'START JOB' : drive.canEnterFree?.() ? 'BREAK IN' : drive.canGoHome?.() ? 'GO HOME' : 'GET OUT');
     } else if (view === 'foot') {
       this.getIn.toggleAttribute('hidden', !drive.nearVan());
       this.enter.toggleAttribute('hidden', !drive.canEnterHouse());
+      setHud('touch-enter', drive.free ? 'BREAK IN' : 'START JOB');
     }
   }
 

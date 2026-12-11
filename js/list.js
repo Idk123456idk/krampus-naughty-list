@@ -37,6 +37,18 @@ export function makeJob(tier, houses, usedHouses) {
   };
 }
 
+// Free roam: a household for any house in the county. Harder households only show up once you could take them on
+// the list (canTier), and they are rarer.
+export function makeFreeHouse(index, houses, canTier) {
+  const weights = { 1: 5, 2: 4, 3: 2, 4: 1, 5: 0.5 };
+  const tiers = Object.keys(weights).map(Number).filter(t => canTier(t));
+  let roll = Math.random() * tiers.reduce((s, t) => s + weights[t], 0), tier = tiers[0] || 1;
+  for (const t of tiers) { if ((roll -= weights[t]) <= 0) { tier = t; break; } }
+  const job = makeJob(tier, houses, new Set());
+  job.house = index; job.address = houses[index].name;
+  return job;
+}
+
 export function makeList(houses, listNo) {
   const used = new Set();
   const jobs = [];

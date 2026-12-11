@@ -331,3 +331,21 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 #minimap { position: absolute; right: 14px; bottom: 54px; width: 190px; height: 190px; border: 1px solid #3a2a2c; background: rgba(0,0,0,.55); display: none; border-radius: 50%; image-rendering: pixelated; }
 .touch-input #minimap { top: 52px; bottom: auto; right: 10px; width: 140px; height: 140px; }
 .touch-input #hud-van { bottom: auto; top: 50px; width: 140px; }
+
+/* pause + leave confirmation */
+#pause-btn { pointer-events: auto; font-size: 13px; padding: 4px 10px; letter-spacing: -2px; }
+#pause { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; }
+#pause[hidden], #confirm[hidden] { display: none; }
+.pause-panel { padding: 22px 30px; min-width: 340px; text-align: center; }
+.pause-panel h1 { margin: 0 0 6px; color: #e33; letter-spacing: 4px; }
+.pause-panel .sub { color: #999; font-size: 13px; margin-bottom: 16px; }
+.pause-panel .btns { display: flex; flex-direction: column; gap: 10px; }
+.pause-panel .hint { margin-top: 12px; color: #666; font-size: 12px; }
+#confirm { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); padding: 14px 20px; text-align: center; min-width: 320px; }
+#confirm .q { font-size: 18px; color: #eee; margin-bottom: 6px; letter-spacing: 2px; }
+#confirm .warn { font-size: 13px; color: #ff7070; margin-bottom: 12px; }
+#confirm .btns { display: flex; gap: 10px; justify-content: center; }
+#confirm .btns .btn { min-width: 120px; }
+.touch-input #confirm .key, .touch-input .pause-panel .hint { display: none; }
+.freeroam { display: flex; gap: 12px; align-items: center; margin: 4px 0 12px; padding: 10px; border: 1px dashed #5a2020; }
+.freeroam span { color: #aaa; font-size: 12px; line-height: 1.4; }

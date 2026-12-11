@@ -281,11 +281,36 @@ export class Actor {
         if (opts.menace) { r.Spine = rot(0.25 + 0.04 * s(t * 1.2)); r.Neck = rot(0.2); r.Head = rot(-0.1, 0.25 * s(t * 0.4)); }
       }
     }
+    // phone: a number from 0 (arm down) to 1 (phone at the ear) raises it smoothly; true means fully raised
+    const phone = opts.phone === true ? 1 : +opts.phone || 0;
+    if (phone > 0) {
+      const ease = phone * phone * (3 - 2 * phone);
+      const blend = (name, target) => { r[name] = (r[name] || new THREE.Quaternion()).clone().slerp(target, ease); };
+      blend('RightArm', rot(-1.2, 0.15, -0.3));
+      blend('RightForeArm', rot(-2.1, 0, -0.2));
+      blend('Head', rot(0.05, 0.12, -0.12));
+    }
     if (opts.lookYaw) r.Head = (r.Head || new THREE.Quaternion()).premultiply(rot(0, opts.lookYaw));
     this.body.position.set(0, bodyY, bodyZ);
     this.body.rotation.set(bodyRX, 0, bodyRZ);
     this.applyPose(r);
     if (this.weapon) this.updateWeapon(state, opts);
+    this.setPhone(phone > 0.15);
+  }
+
+  setPhone(visible) {
+    if (visible && !this.phone) {
+      // the screen glows so you can spot a caller in a dark room
+      this.phone = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.15, 0.025), new THREE.MeshStandardMaterial({ color: 0x20252d, emissive: 0x5a8cff, emissiveIntensity: 0.9 }));
+      this.root.add(this.phone);
+    }
+    if (!this.phone) return;
+    this.phone.visible = visible;
+    if (visible) {
+      this.phone.position.copy(this.root.worldToLocal(this.boneWorld('RightHand')));
+      this.phone.position.y += 0.045;
+      this.phone.rotation.set(0, 0, -0.18);
+    }
   }
 
   // ---- weapons --------------------------------------------------------------
@@ -360,6 +385,7 @@ export class Actor {
   }
   dispose() {
     this.dropWeapon();
+    if (this.phone) { this.phone.geometry.dispose(); this.phone.material.dispose(); }
     this.root.removeFromParent();
     const skeletons = new Set();
     this.root.traverse(node => { if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton); });

@@ -113,8 +113,17 @@ class Game {
     await m.enter(...args);
   }
   // ---- job flow ---------------------------------------------------------------
-  // Free roam: the whole county, any house, no list. Coal per kill, police when someone gets a call out.
-  async startFreeRoam() {
+  // Scene changes (start a job, go into a house, come out) take a moment of loading behind the fade. A second tap
+  // in that moment used to start the same change twice: two houses built on top of each other, two Krampuses,
+  // and a crash a little later. Only one change runs at a time; repeats are ignored.
+  async transition(fn) {
+    if (this.switching) return;
+    this.switching = true;
+    try { await fn(); } finally { this.switching = false; }
+  }
+  // Free roam: the whole county, any house, no list. Only police kills pay; police come when someone gets a call out.
+  startFreeRoam() { return this.transition(() => this._startFreeRoam()); }
+  async _startFreeRoam() {
     this.job = { free: true, def: null, kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0 };
     await fade(true);
     screen('');
@@ -127,14 +136,16 @@ class Game {
     j.def = makeFreeHouse(index, this.world.houses, (t) => this.hub.canHunt({ tier: t }));
     j.houseIndex = index; j.entry = null; j.exitEntry = null; j.jammed = false; j.lockNoise = false; j.outside = []; j.indoorCallT = 0;
   }
-  async startJob(job) {
+  startJob(job) { return this.transition(() => this._startJob(job)); }
+  async _startJob(job) {
     this.job = { def: job, kills: [], escaped: [], outside: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null };
     await fade(true);
     screen('');
     await this.setMode(this.drive, 'to');
     await fade(false);
   }
-  async enterHouse(entry) {
+  enterHouse(entry) { return this.transition(() => this._enterHouse(entry)); }
+  async _enterHouse(entry) {
     this.job.entry = entry;
     await fade(true);
     // A house that fails to load (e.g. a dropped download) used to leave the screen black forever.
@@ -159,7 +170,8 @@ class Game {
     await fade(false);
     this.house.ready = true;
   }
-  async leaveHouse() {
+  leaveHouse() { return this.transition(() => this._leaveHouse()); }
+  async _leaveHouse() {
     await fade(true);
     if (this.job.free) { this.job.visited.push(this.job.houseIndex); this.job.houses++; }
     await this.setMode(this.drive, this.job.free ? 'free' : 'home', true);
@@ -215,11 +227,10 @@ class Game {
     clearLog();
     const rows = [];
     let total = 0;
+    // free roam is for fun: only killing police pays
     const civ = j.kills.filter(k => !k.cop), cops = j.kills.filter(k => k.cop);
-    if (civ.length) { const v = civ.reduce((s, k) => s + (k.pay || 10), 0); rows.push([`Naughty people (${civ.length})`, v]); total += v; }
+    if (civ.length) rows.push([`Bodies left behind (${civ.length}) - nobody pays for these`, 0]);
     if (cops.length) { rows.push([`Pigs in blankets (${cops.length} police)`, cops.length * 35]); total += cops.length * 35; }
-    if (j.overkill) { const v = Math.min(30, j.overkill * 2); rows.push([`Overkill (${j.overkill} mutilations)`, v]); total += v; }
-    if (j.escaped.length) { const v = -j.escaped.length * 10; rows.push([`Witnesses escaped (${j.escaped.length})`, v]); total += v; }
     if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
     if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - everything you took is seized', 0], ['Bail', -loss]); total = -loss; }
     total = Math.max(-d.coal, total);

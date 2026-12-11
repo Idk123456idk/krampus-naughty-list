@@ -330,9 +330,10 @@ class Gibs {
           g.w.multiplyScalar(0.5);
           if (_n.y > 0.5 && g.v.length() < 0.6) { g.rest = true; g.p.y = _hit.y + r * 0.45; }
         } else g.p.copy(q);
-        if (g.p.y < this.gore.floorY + r * 0.4) { g.p.y = this.gore.floorY + r * 0.4; g.v.y = Math.abs(g.v.y) * 0.3; g.v.x *= 0.6; g.v.z *= 0.6; if (g.v.length() < 0.6) g.rest = true; }
+        const gy = this.gore.groundY(g.p.x, g.p.z);
+        if (g.p.y < gy + r * 0.4) { g.p.y = gy + r * 0.4; g.v.y = Math.abs(g.v.y) * 0.3; g.v.x *= 0.6; g.v.z *= 0.6; if (g.v.length() < 0.6) g.rest = true; }
         const wl = g.w.length(); if (wl > 1e-3) { dq.setFromAxisAngle(ax.copy(g.w).divideScalar(wl), wl * dt); g.q.premultiply(dq); }
-        if (s.def.sticky && (g.dripT -= dt) <= 0) { g.dripT = 0.06; this.gore.blood.burst(g.p, 1, 0.2, null, this.gore.floorY); }
+        if (s.def.sticky && (g.dripT -= dt) <= 0) { g.dripT = 0.06; this.gore.blood.burst(g.p, 1, 0.2, null, this.gore.groundY(g.p.x, g.p.z)); }
         this.write(s, g);
       }
     }
@@ -408,7 +409,7 @@ class Guts {
         this.seg.setMatrixAt(k, _m);
       }
       this.seg.instanceMatrix.needsUpdate = this.joint.instanceMatrix.needsUpdate = true;
-      if (Math.random() < dt * 6) g.blood.burst(r.pts[randi(0, ROPE_N - 1)], 1, 0.3, null, g.floorY);
+      if (Math.random() < dt * 6) { const q = r.pts[randi(0, ROPE_N - 1)]; g.blood.burst(q, 1, 0.3, null, g.groundY(q.x, q.z)); }
     }
   }
 }
@@ -431,15 +432,16 @@ class Bodies {
       if (g.map && g.map.hit(p.x, p.y, p.z, q.x, q.y, q.z, _hit)) {
         _n.set(_hit.nx, _hit.ny, _hit.nz);
         const speed = b.v.length();
-        if (speed > 1.2) { g.decals.splat(_p.set(_hit.x, _hit.y, _hit.z), _n, Math.min(0.45, 0.12 + speed * 0.04), b.v); g.blood.burst(_p, 10, 1.2, _n, g.floorY); }
+        if (speed > 1.2) { g.decals.splat(_p.set(_hit.x, _hit.y, _hit.z), _n, Math.min(0.45, 0.12 + speed * 0.04), b.v); g.blood.burst(_p, 10, 1.2, _n, g.groundY(_p.x, _p.z)); }
         if (speed > 2 && _n.y < 0.5 && Math.random() < 0.6) g.decals.drip(_p, _n, rand(0.3, 0.9));
         p.set(_hit.x, _hit.y, _hit.z).addScaledVector(_n, b.r);
         const vn = b.v.dot(_n); b.v.addScaledVector(_n, -1.3 * vn).multiplyScalar(0.45); b.w.multiplyScalar(0.6);
         if (_n.y > 0.5 && b.v.length() < 0.8) this.land(b, _hit.y);
       } else p.copy(q);
-      if (p.y < g.floorY + b.r) { p.y = g.floorY + b.r; if (b.v.y < 0) b.v.y *= -0.3; b.v.x *= 0.6; b.v.z *= 0.6; if (b.v.length() < 0.8) this.land(b, g.floorY); }
+      const gy = g.groundY(p.x, p.z);
+      if (p.y < gy + b.r) { p.y = gy + b.r; if (b.v.y < 0) b.v.y *= -0.3; b.v.x *= 0.6; b.v.z *= 0.6; if (b.v.length() < 0.8) this.land(b, gy); }
       const wl = b.w.length(); if (wl > 1e-3 && !b.rest) { dq.setFromAxisAngle(ax.copy(b.w).divideScalar(wl), wl * dt); o.quaternion.premultiply(dq); }
-      if ((b.trailT -= dt) <= 0) { b.trailT = 0.03; g.blood.burst(p, 2, 0.6, null, g.floorY); }
+      if ((b.trailT -= dt) <= 0) { b.trailT = 0.03; g.blood.burst(p, 2, 0.6, null, g.groundY(p.x, p.z)); }
     }
   }
   land(b, y) {
@@ -460,7 +462,10 @@ export class Gore {
     this.bodies = new Bodies(this);
   }
   setSurfaces(meshes, floorY) { this.floorY = floorY; this.map = meshes?.length ? new SurfaceMap(meshes) : null; }
-  surfaceY(x, y, z) { return this.map ? this.map.below(x, y, z, this.floorY) : this.floorY; }
+  // outdoors there is no flat floor: ground(x, z) gives the height of the snow
+  setGround(fn) { this.ground = fn; this.map = null; }
+  groundY(x, z) { return this.ground ? this.ground(x, z) : this.floorY; }
+  surfaceY(x, y, z) { return this.map ? this.map.below(x, y, z, this.floorY) : this.groundY(x, z); }
   clear() { this.blood.clear(); this.decals.clear(); this.gibs.clear(); this.guts.clear(); this.bodies.clear(); }
   update(dt) {
     this.frame++;
@@ -489,7 +494,7 @@ export class Gore {
     }
   }
   // a big directional splash that reaches the walls
-  splash(p, dir, amount = 1) { this.blood.burst(p, 60 * amount, 4.5, dir, this.floorY); }
+  splash(p, dir, amount = 1) { this.blood.burst(p, 60 * amount, 4.5, dir, this.groundY(p.x, p.z)); }
 }
 
 export class Snow {

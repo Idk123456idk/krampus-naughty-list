@@ -1,4 +1,5 @@
 // Web Audio wrapper. All sounds are the downloaded CC0 files in assets/sfx and assets/music.
+// Sound effects are decoded up front; music is streamed (see playMusic).
 const SFX = [
   'bone_snap', 'crunch', 'crunch_quick', 'crunch_splat', 'crunch_splat_2', 'splat_double_quick', 'splat_quick', 'squelching_1', 'squelching_2', 'squelching_3', 'squelching_4', 'swipe', 'punch', 'kick',
   'man_0', 'man_1', 'man_2', 'man_3', 'man_4', 'man_5', 'man_6', 'man_7', 'man_8', 'man_9', 'man_10',
@@ -13,7 +14,7 @@ const SFX = [
 const OGG = ['Car2_Engine_Loop', 'Car2_Engine_Start_Up', 'Car2_Engine_Turning_Off', 'Car_Acceleration', 'Car_Door_Close', 'Car_Door_Open', 'Car_Engine_Loop', 'Car_Engine_Start_Up', 'Car_Engine_Turning_Off', 'Car_Horn', 'Car_Parking_Brake', 'Car_Trunk_Open'];
 
 class AudioSys {
-  constructor() { this.buffers = new Map(); this.ctx = null; this.music = null; this.loops = new Map(); }
+  constructor() { this.buffers = new Map(); this.ctx = null; this.loops = new Map(); }
   init() {
     if (this.ctx) return;
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -29,14 +30,6 @@ class AudioSys {
       try { const ab = await (await fetch(url)).arrayBuffer(); this.buffers.set(n, await this.ctx.decodeAudioData(ab)); } catch (e) { console.warn('sfx fail', n, e); }
       onEach && onEach(++done / jobs.length);
     }));
-  }
-  async loadMusic(name) {
-    const key = 'music:' + name;
-    if (!this.buffers.has(key)) {
-      const ab = await (await fetch(`assets/music/${name}.wav`)).arrayBuffer();
-      this.buffers.set(key, await this.ctx.decodeAudioData(ab));
-    }
-    return this.buffers.get(key);
   }
   play(name, { vol = 1, rate = 1, offset = 0, dur, loop = false } = {}) {
     if (!this.ctx) return null;
@@ -57,21 +50,40 @@ class AudioSys {
   }
   stopLoop(id) { const l = this.loops.get(id); if (l) { try { l.src.stop(); } catch (e) { } this.loops.delete(id); } }
   stopAllLoops() { for (const id of [...this.loops.keys()]) this.stopLoop(id); }
-  async playMusic(name, vol = 0.45) {
-    if (!this.ctx) return;
-    if (this.musicName === name) return;
+  // Music streams from one <audio> element instead of being decoded into memory. Decoded, the three loops took
+  // about 80 MB of memory, and decoding the 14 MB house track happened right as you walked into a house, on top of
+  // building the house: on phones that was enough to crash the page's graphics.
+  initMusic() {
+    if (this.el) return;
+    const el = this.el = new Audio();
+    el.loop = true; el.preload = 'auto';
+    this.elGain = this.ctx.createGain(); this.elGain.gain.value = 0; this.elGain.connect(this.mus);
+    try { this.ctx.createMediaElementSource(el).connect(this.elGain); this.routed = true; } catch (e) { this.routed = false; }
+    // a browser that refused to start the music gets another try at the next tap or key
+    const retry = () => { if (this.musicName && el.paused) el.play().catch(() => {}); };
+    addEventListener('pointerdown', retry); addEventListener('keydown', retry);
+  }
+  musicVolume(v, tc) {
+    if (!this.routed) { this.el.volume = Math.min(1, v); return; }
+    const g = this.elGain.gain, t = this.ctx.currentTime;
+    g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(v, t, tc);
+  }
+  // Call it straight from a tap or click the first time: phones only let an <audio> element start inside one.
+  playMusic(name, vol = 0.45) {
+    if (!this.ctx || this.musicName === name) return;
     this.musicName = name;
-    const old = this.music;
-    if (old) { old.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.6); setTimeout(() => { try { old.src.stop(); } catch (e) { } }, 3000); }
-    this.music = null;
-    if (!name) return;
-    const b = await this.loadMusic(name);
-    if (this.musicName !== name) return;
-    const src = this.ctx.createBufferSource(); src.buffer = b; src.loop = true;
-    const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g); g.connect(this.mus);
-    g.gain.setTargetAtTime(vol, this.ctx.currentTime, 1.0);
-    src.start();
-    this.music = { src, gain: g };
+    this.initMusic();
+    const el = this.el;
+    clearTimeout(this.musicT);
+    const start = () => {
+      if (this.musicName !== name) return;
+      if (!name) { el.pause(); return; }
+      el.src = `assets/music/${name}.mp3`;
+      el.play().catch(() => {});
+      this.musicVolume(0, 0.01); this.musicVolume(vol, 0.8);
+    };
+    if (el.paused || !el.src) start();
+    else { this.musicVolume(0, 0.15); this.musicT = setTimeout(start, 450); }
   }
 }
 export const audio = new AudioSys();

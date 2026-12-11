@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { MALE_NAMES, FEMALE_NAMES, LAST_NAMES, SINS, ROSTER, TIERS, ARCHETYPES } from './data.js';
 import { pick, randi, rand } from './assets.js';
 import { Actor } from './actor.js';
-import { psxify } from './psx.js';
 
 function person(type, lastName) {
   const female = Math.random() < 0.5;
@@ -66,28 +65,45 @@ export const randomPerson = (type) => person(type);
 export const fullName = (p) => p.last ? `${p.first} ${p.last}` : p.first;
 
 // ---- portraits ---------------------------------------------------------------
-let pr = null;
+// Drawn with the game's own renderer into a small off-screen target. (A second renderer meant a second WebGL
+// context with its own copy of every character texture, which phones run out of memory for.)
+const PW = 76, PH = 96;
+let pr = null, renderer = null;
 const cache = new Map();
+export function usePortraitRenderer(r) { renderer = r; }
 export async function portrait(model) {
   if (cache.has(model)) return cache.get(model);
+  if (!renderer) return '';
   if (!pr) {
-    const canvas = document.createElement('canvas'); canvas.width = 76; canvas.height = 96;
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
-    renderer.setPixelRatio(1); renderer.setSize(76, 96, false);
+    // an sRGB target stores the colours the way a screen shows them, like the old renderer's canvas did
+    const rt = new THREE.WebGLRenderTarget(PW, PH, { colorSpace: THREE.SRGBColorSpace });
     const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1412);
     scene.add(new THREE.AmbientLight(0xffffff, 1.2));
     const dl = new THREE.DirectionalLight(0xffeedd, 2.2); dl.position.set(1, 2, 3); scene.add(dl);
-    const cam = new THREE.PerspectiveCamera(26, 76 / 96, 0.1, 20);
-    pr = { renderer, scene, cam, canvas };
+    const cam = new THREE.PerspectiveCamera(26, PW / PH, 0.1, 20);
+    const canvas = document.createElement('canvas'); canvas.width = PW; canvas.height = PH;
+    pr = { rt, scene, cam, canvas, ctx: canvas.getContext('2d'), px: new Uint8Array(PW * PH * 4) };
   }
   const a = await Actor.create(model, 1.75);
   a.animate(0.016, 'idle');
   pr.scene.add(a.root);
   const head = a.boneWorld('Head');
   pr.cam.position.set(0.35, head.y + 0.02, 1.75); pr.cam.lookAt(0, head.y - 0.18, 0);
-  pr.renderer.render(pr.scene, pr.cam);
-  const url = pr.canvas.toDataURL();
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(pr.rt);
+  renderer.render(pr.scene, pr.cam);
+  renderer.readRenderTargetPixels(pr.rt, 0, 0, PW, PH, pr.px);
+  renderer.setRenderTarget(before);
   pr.scene.remove(a.root);
+  // the pixels come back bottom row first
+  const img = pr.ctx.createImageData(PW, PH);
+  for (let y = 0; y < PH; y++) {
+    const row = pr.px.subarray((PH - 1 - y) * PW * 4, (PH - y) * PW * 4);
+    img.data.set(row, y * PW * 4);
+  }
+  for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+  pr.ctx.putImageData(img, 0, 0);
+  const url = pr.canvas.toDataURL();
   cache.set(model, url);
   return url;
 }

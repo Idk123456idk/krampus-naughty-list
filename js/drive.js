@@ -1,12 +1,12 @@
 // Driving section: the only non point-and-click part. Drive the van across Frostmill County to the victim's house (and away again).
 import * as THREE from 'three';
-import { loadGLB, cloneScene, clamp, lerp, angleLerp, pick, rand } from './assets.js';
+import { loadGLB, cloneScene, clamp, lerp, angleLerp, pick, rand, freeGPU } from './assets.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
 import { Snow } from './fx.js';
 import { $, hud, setHud, log, screen, esc, Labels } from './ui.js';
 import { fullName, randomPerson } from './list.js';
-import { bloodFlash } from './fx.js';
+import { bloodFlash, Gore } from './fx.js';
 import { Actor } from './actor.js';
 import { WEAPONS, CARS, perks, weaponDamage } from './data.js';
 import { buildVillage } from './village.js';
@@ -53,6 +53,8 @@ export class Drive {
     this.beacon = new THREE.PointLight(0xff1010, 80, 30, 1.2); this.group.add(this.beacon, this.muzzle);
     this.snow = new Snow(this.group, 2600);
     this.smoke = this.makeSmoke(); this.group.add(this.smoke.points);
+    // the same blood, gibs and guts as in the houses, landing on the snow
+    this.gore = new Gore(this.group); this.gore.setGround((x, z) => this.surface(x, z)); this.parts = [];
     this.sirens = [];
     for (let i = 0; i < 5; i++) { const s = new THREE.PointLight(0xff0000, 0, 20, 1.4); this.group.add(s); this.sirens.push(s); }
     // The map marks spots for decorations beside the streets.
@@ -204,6 +206,7 @@ export class Drive {
     };
     if (this.dir === 'to') marker(this.house.x, this.house.z, '#ff2020', 5, true);
     else marker(this.dest.x, this.dest.z, '#7fd0ff', 5, true);
+    if (this.free && this.targetPos) marker(this.targetPos.x, this.targetPos.z, '#ff2020', 5, true);
     if (this.foot) marker(this.car.pos.x, this.car.pos.z, '#cccccc', 3.5);
     const blink = Math.floor(performance.now() / 180) % 2;
     for (const cop of this.cops) marker(cop.car.pos.x, cop.car.pos.z, blink ? '#ff3030' : '#3060ff', 4);
@@ -248,6 +251,7 @@ export class Drive {
     if (!back) job.carDamage = 0;
     if (!back) job.footHp = undefined;   // full health at the start of a job / night
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
+    this.gore.clear(); this.disposeParts();
     this.scene.add(this.group);
     this.scene.fog = new THREE.Fog(0x0b0e1a, 14, 135); this.scene.background = new THREE.Color(0x0b0e1a);
     if (this.car) this.group.remove(this.car.obj);
@@ -264,6 +268,7 @@ export class Drive {
     this.car.speed = 0; this.car.sync();
     this.beacon.visible = dir === 'to';
     this.beacon.position.set(this.house.x, 7, this.house.z);
+    if (free) this.targetChanged(false);
     // A completed call triggers the police pursuit.
     for (const c of this.cops) this.group.remove(c.car.obj);
     this.cops = []; this.copWave = 0; this.copWaveT = -1;
@@ -273,7 +278,8 @@ export class Drive {
       log(free ? 'Sirens. Someone talked. Shake them off, or get back to the county line.' : 'Sirens. Someone talked. LOSE THEM - get back to the county line.', 'blue');
     }
     hud(true); $('hud-arrow').style.display = 'block'; $('hud-van').style.display = 'block'; $('minimap').style.display = 'block';
-    setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : free ? 'FREE ROAM · break into any house' : `Get back to the ${g.world.village.startName || 'county line'}`);
+    setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : free ? this.freeObjective() : `Get back to the ${g.world.village.startName || 'county line'}`);
+    $('list-btn').hidden = !free;
     setHud('hud-coal', String(save.data.coal)); setHud('hud-timer', ''); $('hud-hp').style.display = 'none'; setHud('hud-weapon', '');
     this.carHelp();
     $('hud-help').style.whiteSpace = 'pre';
@@ -284,7 +290,10 @@ export class Drive {
     audio.playMusic('drive', 0.35);
     this.camPos = this.car.pos.clone().add(this.car.fwd().multiplyScalar(-9)).add(new THREE.Vector3(0, 4, 0));
     if (dir === 'to') log(`${fullName(job.def)}. ${job.def.address}. ${job.def.sin}`, 'red');
-    if (free && !back) log('Free roam. Stop the van next to any house and press E to break in.', 'red');
+    if (free && !back) {
+      if (job.target) log(`${fullName(job.target)}. ${job.target.address}. ${job.target.sin}`, 'red');
+      log(`Stop the van next to any house and press E to break in. ${g.touch.active ? 'LIST' : 'L'} opens the naughty list.`, 'red');
+    }
 
     // walked here? then you come out of the house on foot and have to get back to the van
     if (back && job.parked.foot) {
@@ -301,6 +310,35 @@ export class Drive {
     this.ready = !back;
   }
   // ---- free roam ---------------------------------------------------------------------
+  // the house of the name picked from the list, while they can still be found there (-1: none)
+  targetIdx() {
+    const job = this.game.job, t = job?.target;
+    return t && !t.done && !job.targetEscaped ? t.house : -1;
+  }
+  freeObjective() {
+    const t = this.game.job.target;
+    return t && !t.done ? `TARGET · ${fullName(t)} · ${t.address}` : 'FREE ROAM · break into any house · L for the list';
+  }
+  // the target was picked, changed, crossed off or got away: move the red beacon and the map marker
+  targetChanged(announce = true) {
+    if (!this.free || !this.group) return;
+    const i = this.targetIdx(), h = i >= 0 ? this.game.world.houses[i] : null;
+    this.targetPos = h ? new THREE.Vector3(h.pos[0], 0, h.pos[2]) : null;
+    this.beacon.visible = !!h;
+    if (h) this.beacon.position.set(h.pos[0], 7, h.pos[2]);
+    this.nearT = 0;
+    if (this.game.mode === this) setHud('hud-objective', this.freeObjective());
+    if (announce && h) audio.play('page_turn', { vol: 0.6 });
+  }
+  // a target who ran out of the house and was lost track of is gone for tonight, and off the list as GOT AWAY
+  targetGotAway(p) {
+    const g = this.game, entry = (save.data.list || []).find(e => e.id === p.id);
+    if (!entry || entry.done || entry.failed) return;
+    entry.failed = true; save.write();
+    if (g.job.target === entry) { g.job.target = null; g.job.targetEscaped = false; }
+    log(`${fullName(p)} got away. The name is off the list.`, 'blue');
+    this.targetChanged(false);
+  }
   // the house you are standing (or parked) next to, -1 for none
   nearestHouse(me) {
     const r = this.foot ? 16 : 20;
@@ -313,7 +351,7 @@ export class Drive {
   }
   canEnterFree() {
     const job = this.game.job;
-    return this.free && !this.choosing && !this.done && !this.entering && this.nearIdx >= 0 && !job.visited.includes(this.nearIdx) && (this.foot || Math.abs(this.car.speed) < 0.6);
+    return this.free && !this.choosing && !this.done && !this.entering && this.nearIdx >= 0 && (!job.visited.includes(this.nearIdx) || this.nearIdx === this.targetIdx()) && (this.foot || Math.abs(this.car.speed) < 0.6);
   }
   atStart() { const s = this.game.world.village.start, me = this.foot ? this.foot.pos : this.car.pos; return Math.hypot(me.x - s.x, me.z - s.z) < 16; }
   canGoHome() { return this.free && this.leftStart && !this.foot && !this.choosing && !this.done && this.atStart() && Math.abs(this.car.speed) < 0.6; }
@@ -335,7 +373,9 @@ export class Drive {
     const g = this.game, job = g.job;
     if ((this.nearT = (this.nearT || 0) - dt) <= 0) { this.nearT = 0.2; this.nearIdx = this.nearestHouse(me); }
     const house = this.nearIdx >= 0 ? g.world.houses[this.nearIdx] : null;
-    const visited = house && job.visited.includes(this.nearIdx), stopped = Math.abs(this.car.speed) < 0.6;
+    const isTarget = house && this.nearIdx === this.targetIdx();
+    const visited = house && !isTarget && job.visited.includes(this.nearIdx), stopped = Math.abs(this.car.speed) < 0.6;
+    const name = house ? (isTarget ? `${house.name} (TARGET: ${fullName(job.target)})` : house.name) : '';
     if (!this.atStart()) this.leftStart = true;
     // with the police on you, the county line is a way out
     if (this.activeCops().length && this.leftStart && !this.foot && this.atStart()) {
@@ -346,12 +386,13 @@ export class Drive {
     let prompt = '';
     if (this.choosing) prompt = '';
     else if (this.foot) {
-      if (house) prompt = visited ? `${house.name} - ALREADY VISITED` : `${enter}BREAK IN · ${house.name}`;
+      if (house) prompt = visited ? `${house.name} - ALREADY VISITED` : `${enter}BREAK IN · ${name}`;
       if (this.nearVan()) prompt += (prompt ? '   ' : '') + interact + 'GET IN THE VAN';
     } else if (this.atStart() && this.leftStart) prompt = this.cops.length ? '' : stopped ? interact + 'GO HOME (END THE NIGHT)' : 'STOP HERE TO END THE NIGHT';
-    else if (house) prompt = visited ? `${house.name} - already visited` : stopped ? `${interact}BREAK IN · ${house.name}` : `${house.name} - STOP THE VAN`;
+    else if (house) prompt = visited ? `${house.name} - already visited` : stopped ? `${interact}BREAK IN · ${name}` : `${name} - STOP THE VAN`;
+    else if (this.targetPos) prompt = `${fullName(job.target)} · ${Math.round(Math.hypot(this.targetPos.x - me.x, this.targetPos.z - me.z))}m`;
     setHud('hud-prompt', prompt);
-    $('hud-arrow').style.display = this.cops.length ? 'block' : 'none';
+    $('hud-arrow').style.display = this.cops.length || this.targetPos ? 'block' : 'none';
     // shake the police off: stay well away from every cruiser long enough and they give up
     if (this.activeCops().length && !this.done) {
       const nearest = this.copDistance(me);
@@ -480,7 +521,10 @@ export class Drive {
     this.pedT = 1;
     const me = this.foot ? this.foot.pos : this.car.pos;
     // people far behind you go home (bodies too: nobody needs to draw them)
-    for (const npc of [...this.outside]) if (!npc.cop && Math.hypot(npc.pos.x - me.x, npc.pos.z - me.z) > 170) this.removeNpc(npc);
+    for (const npc of [...this.outside]) if (!npc.cop && Math.hypot(npc.pos.x - me.x, npc.pos.z - me.z) > 170) {
+      if (npc.p.isTarget && !npc.dead) this.targetGotAway(npc.p);
+      this.removeNpc(npc);
+    }
     if (this.pedSpawning || this.outside.filter(n => n.ped && !n.dead).length >= 6) return;
     const spots = this.pedRoads.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 40 && d < 110 && b.links.length; });
     if (!spots.length) return;
@@ -588,8 +632,8 @@ export class Drive {
     const perk = perks(save.data.upgrades), hp = this.game.job.footHp ?? perk.maxHp;
     $('hud-hp-fill').style.width = Math.max(0, hp / perk.maxHp * 100) + '%';
   }
-  // dir/speed: where the blow (or the van) sends the body
-  damageOutside(npc, damage, dir = null, speed = 0) {
+  // dir/speed: where the blow (or the van) sends the body. weapon: what Krampus hit them with (none: the van)
+  damageOutside(npc, damage, dir = null, speed = 0, weapon = null) {
     if (npc.dead) return;
     npc.hp -= damage;
     npc.callT = 0; npc.callRetry = 2; npc.actor.setPhone(false);
@@ -607,33 +651,110 @@ export class Drive {
       if (npc.cruiser) npc.cruiser.crew = npc.cruiser.crew.filter(c => c !== npc);
     } else if (npc.p.isTarget) {
       job.killedTarget = true; job.targetEscaped = false;
-      log(`${name} - CROSSED OFF THE LIST.`, 'gold');
+      if (job.free) this.game.crossOff((save.data.list || []).find(e => e.id === npc.p.id));
+      log(`${name} - CROSSED OFF THE LIST.${job.free ? ` +${npc.p.bounty} at the end of the night` : ''}`, 'gold');
       audio.play('pencil_scribble', { vol: 0.8 });
     } else if (!npc.ped) log(`${name} won't be telling anyone.`, 'red');
     audio.play(speed > 8 ? 'crunch_splat' : 'crunch_splat_2', { vol: 0.8 });
     this.outsideLabels.remove(npc.key);
+    try { this.killGore(npc, dir, speed, weapon); } catch (e) { console.warn('gore', e); }
     // go limp: the ragdoll lands on the snow (no house surfaces out here, just the ground height)
     try {
       npc.ragdoll = new Ragdoll(npc.actor, { floorY: this.surface(npc.pos.x, npc.pos.z) });
+      for (const bone of npc.lost || []) npc.ragdoll.lose(bone);
       if (dir) {
         const l = Math.hypot(dir.x, dir.z) || 1, d = new THREE.Vector3(dir.x / l, 0, dir.z / l);
         npc.ragdoll.push(d.clone().setY(speed > 6 ? 0.5 : 0.2).normalize(), Math.min(14, speed * 0.6));
         npc.ragdoll.impulse(npc.actor.boneWorld('Spine2'), d, speed);
       }
     } catch (e) { console.warn('ragdoll', e); npc.ragdoll = null; }
-    this.bloodStain(npc.pos, speed > 6 ? 1.3 : 0.8);
+    // the blood runs out into the snow under the body
+    setTimeout(() => {
+      if (this.game.mode !== this || this.game.job !== job || !this.outside.includes(npc)) return;
+      const h = npc.actor.boneWorld('Hips');
+      this.gore.decals.pool(new THREE.Vector3(h.x, this.surface(h.x, h.z), h.z), rand(0.6, 0.95) * (speed > 6 ? 1.3 : 1), rand(7, 12));
+    }, 650);
   }
-  // a dark patch in the snow where someone died
-  bloodStain(pos, size) {
-    if (!this.stainMat) this.stainMat = new THREE.MeshBasicMaterial({ color: 0x4a0006, transparent: true, opacity: 0.85, depthWrite: false });
-    this.stains = this.stains || [];
-    for (let i = 0; i < 3; i++) {
-      const m = new THREE.Mesh(new THREE.CircleGeometry(size * rand(0.4, 0.8), 10), this.stainMat);
-      m.rotation.x = -Math.PI / 2;
-      const x = pos.x + rand(-0.6, 0.6) * size, z = pos.z + rand(-0.6, 0.6) * size;
-      m.position.set(x, this.surface(x, z) + 0.03 + i * 0.002, z);
-      this.group.add(m); this.stains.push(m);
+  // ---- gore outside -------------------------------------------------------------------
+  // Killing someone out here is as messy as inside: with a weapon it goes by the weapon's own gore,
+  // under the van it goes by how fast you were going.
+  killGore(npc, dir, speed, w) {
+    const G = this.gore, a = npc.actor, chest = a.boneWorld('Spine2'), fy = this.surface(chest.x, chest.z);
+    const d = dir && Math.hypot(dir.x, dir.z) > 1e-4 ? new THREE.Vector3(dir.x, 0, dir.z).normalize() : new THREE.Vector3(rand(-1, 1), 0, rand(-1, 1)).normalize();
+    const limbs = () => ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg'].filter(l => !npc.lost?.includes(l));
+    if (!w) {
+      // run over: the faster, the worse
+      const hard = speed > 13;
+      G.blood.burst(chest, Math.min(220, 50 + speed * 9), 2.2 + speed * 0.12, d.clone().setY(0.5), fy);
+      G.splash(chest, d, 0.5 + speed * 0.05);
+      G.gibBurst(chest, d, Math.round(2 + speed * 0.5), 2 + speed * 0.15, ['meat', 'meat', 'organ', 'bone']);
+      if (speed > 7 && Math.random() < 0.6) this.spillGutsOutside(npc, d);
+      if (speed > 9) { const l = pick(limbs()); if (l) this.severOutside(npc, l, d, speed * 0.25); }
+      if (hard && Math.random() < 0.5) { const l = pick(limbs()); if (l) this.severOutside(npc, l, d, speed * 0.3); }
+      if (hard && Math.random() < 0.45) this.headpopOutside(npc, d);
+      if (hard) bloodFlash(0.35);
+      return;
     }
+    const gore = w.gore || 1;
+    G.blood.burst(chest, 110 * gore, 3 + gore * 0.5, d, fy);
+    if (gore >= 1.2 || w.gun) G.splash(chest, d, 0.4 * gore);
+    if (w.gun) G.gibBurst(chest, d, 10, 4.2);
+    if (w.decap && Math.random() < w.decap + 0.15) this.severOutside(npc, 'Head', d, 2.4);
+    else if (w.headpop && Math.random() < w.headpop + 0.1) this.headpopOutside(npc, d);
+    else if ((w.limb || w.kind === 'chop') && Math.random() < (w.limb || 0.25)) { const l = pick(limbs()); if (l) this.severOutside(npc, l, d, 2.4); }
+    if (w.guts && Math.random() < w.guts + 0.1) this.spillGutsOutside(npc, d);
+  }
+  severOutside(npc, bone, dir, power) {
+    if (npc.lost?.includes(bone)) return;
+    const a = npc.actor, start = a.boneWorld(bone), fy = this.surface(start.x, start.z);
+    npc.lost = [...(npc.lost || []), bone]; a.hideBone(bone); npc.ragdoll?.lose(bone);
+    this.gore.blood.spray(() => a.boneWorld(bone === 'Head' ? 'Neck' : bone), 2.4, 80, fy, () => new THREE.Vector3(rand(-1, 1), bone === 'Head' ? 1.5 : 0.8, rand(-1, 1)), 2.8);
+    this.gore.blood.burst(start, 60, 3, dir, fy);
+    audio.play('bone_snap', { vol: 1 }); audio.play('squelching_4', { vol: 0.8, rate: rand(0.7, 0.9) });
+    const job = this.game.job;
+    Actor.severed(npc.p.model, npc.height || 1.75, bone).then(part => {
+      if (!part) return;
+      if (this.game.mode !== this || this.game.job !== job) { part.actor.dispose(); return; }
+      if (this.parts.length >= 12) { const old = this.parts.shift(); old.actor.dispose(); this.gore.bodies.list = this.gore.bodies.list.filter(b => b !== old.body); }
+      part.root.position.copy(start); part.root.rotation.y = npc.yaw || 0;
+      this.group.add(part.root);
+      const vel = new THREE.Vector3(rand(-1, 1), rand(1.6, 3.2), rand(-1, 1)).addScaledVector(dir, power);
+      const body = this.gore.bodies.add(part.root, vel, part.radius, part.rest, () => { if (bone === 'Head') audio.play('clothing_thud', { vol: 0.5 }); });
+      this.parts.push({ actor: part.actor, body });
+    }).catch(e => console.warn('severed part', e));
+  }
+  headpopOutside(npc, dir) {
+    if (npc.lost?.includes('Head')) return;
+    const a = npc.actor, p = a.boneWorld('Head'), fy = this.surface(p.x, p.z);
+    npc.lost = [...(npc.lost || []), 'Head']; a.hideBone('Head'); npc.ragdoll?.lose('Head');
+    this.gore.gibBurst(p, dir, 12, 3.4, ['bone', 'bone', 'brain', 'brain', 'meat']);
+    this.gore.gibBurst(p, dir, 5, 2.6, ['tooth']);
+    this.gore.blood.burst(p, 180, 4.5, dir, fy); this.gore.splash(p, dir, 1.3);
+    this.gore.blood.spray(() => a.boneWorld('Neck'), 2.5, 90, fy, () => new THREE.Vector3(rand(-0.5, 0.5), 1.4, rand(-0.5, 0.5)), 3);
+    audio.play('crunch_splat', { vol: 1, rate: 0.8 }); audio.play('bone_snap', { vol: 0.9 });
+  }
+  spillGutsOutside(npc, dir) {
+    if (npc.gutted) return;
+    npc.gutted = true;
+    const a = npc.actor, anchor = () => a.boneWorld('Spine'), p = anchor();
+    this.gore.guts.spawn(p.clone().addScaledVector(dir, 0.12), dir.clone().setY(0.2), anchor);
+    this.gore.gibBurst(p, dir, 4, 2.2, ['organ', 'organ', 'meat']);
+    this.gore.blood.burst(p, 90, 2.2, dir, this.surface(p.x, p.z));
+    audio.play('squelching_2', { vol: 0.9, rate: 0.75 });
+  }
+  disposeParts() { for (const p of this.parts || []) p.actor.dispose(); this.parts = []; this.gore?.bodies.clear(); }
+  // driving over someone who is already down
+  crushBody(npc, dir, speed) {
+    const a = npc.actor, hips = a.boneWorld('Hips'), fy = this.surface(hips.x, hips.z);
+    npc.crushAt = performance.now() + 600; npc.crushed = (npc.crushed || 0) + 1;
+    audio.play(pick(['crunch_splat', 'crunch_splat_2', 'bone_snap']), { vol: Math.min(1, 0.4 + speed / 20), rate: rand(0.8, 1.1) });
+    this.gore.blood.burst(hips, Math.min(160, 30 + speed * 8), 1.5 + speed * 0.1, dir.clone().setY(0.3), fy);
+    this.gore.gibBurst(hips, dir, Math.round(1 + speed * 0.3), 1.5 + speed * 0.1, ['meat', 'meat', 'organ', 'bone']);
+    this.gore.decals.pool(new THREE.Vector3(hips.x, fy, hips.z), rand(0.4, 0.7), 4);
+    if (speed > 6 && Math.random() < 0.5) { const l = pick(['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head'].filter(b => !npc.lost?.includes(b))); if (l) this.severOutside(npc, l, dir, speed * 0.2); }
+    if (speed > 4 && Math.random() < 0.4) this.spillGutsOutside(npc, dir);
+    if (npc.ragdoll) { npc.ragdoll.push(dir.clone().setY(0.15), Math.min(6, speed * 0.3)); npc.ragdoll.impulse(hips, dir, speed * 0.5); }
+    this.jolt = Math.max(this.jolt, 0.2);
   }
   // running people over: fast enough and they go flying, slow and it just hurts
   outsideContacts() {
@@ -641,7 +762,16 @@ export class Drive {
     if (speed < 2 || this.foot) return;
     const forward = car.fwd();
     for (const npc of this.outside) {
-      if (npc.dead || Math.abs(npc.pos.y - car.pos.y) > 1.4) continue;
+      if (Math.abs(npc.pos.y - car.pos.y) > 1.4) continue;
+      if (npc.dead) {
+        // the van rolls over the body
+        if (performance.now() < (npc.crushAt || 0) || speed < 3 || (npc.crushed || 0) >= 4) continue;
+        const h = npc.actor.boneWorld('Hips'), dh = h.clone().sub(car.pos);
+        const al = clamp(dh.dot(forward), -CAR_OFF, CAR_OFF);
+        dh.addScaledVector(forward, -al); dh.y = 0;
+        if (dh.lengthSq() < (CAR_R * 0.9) ** 2) this.crushBody(npc, forward.clone().multiplyScalar(Math.sign(car.speed)), speed);
+        continue;
+      }
       const delta = npc.pos.clone().sub(car.pos);
       const along = clamp(delta.dot(forward), -CAR_OFF, CAR_OFF);
       delta.addScaledVector(forward, -along); delta.y = 0;
@@ -889,7 +1019,7 @@ export class Drive {
         if (f.pos.distanceTo(swing.target.pos) <= w.reach + 0.5) {
           const t = swing.target;
           audio.play(pick(['splat_quick', 'splat_double_quick', 'crunch_quick']), { vol: 0.7 });
-          this.damageOutside(t, weaponDamage(w, save.data.upgrades), t.pos.clone().sub(f.pos), 4);
+          this.damageOutside(t, weaponDamage(w, save.data.upgrades), t.pos.clone().sub(f.pos), 4, w);
         }
       }
     }
@@ -935,16 +1065,19 @@ export class Drive {
   }
   exit() {
     this.ready = false;
+    $('list-btn').hidden = true;
+    // a target still running around outside is gone by the time you come back out
+    for (const npc of this.outside) if (npc.p.isTarget && !npc.dead && this.free) this.targetGotAway(npc.p);
     for (const npc of this.outside) npc.actor.dispose();
     this.outside = []; this.outsideLabels.clear();
-    for (const m of this.stains || []) { this.group.remove(m); m.geometry.dispose(); }
-    this.stains = [];
+    this.gore.clear(); this.disposeParts();
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
     for (const c of this.cops) this.group.remove(c.car.obj);
     this.cops = [];
     for (const s of this.sirens || []) s.intensity = 0;
     save.write();
     this.scene.remove(this.group);
+    freeGPU(this.scene);
     audio.stopLoop('engine'); audio.stopLoop('wind');
     $('hud-arrow').style.display = 'none'; $('hud-van').style.display = 'none'; $('minimap').style.display = 'none'; $('hud-hp').style.display = ''; setHud('hud-speed', ''); setHud('hud-prompt', ''); setHud('hud-help', '');
     screen('');
@@ -1086,6 +1219,7 @@ export class Drive {
     }
     this.beacon.intensity = 60 + Math.sin(performance.now() / 200) * 40;
     this.snow.update(dt, this.camera.position);
+    this.gore.update(dt);
     // sound + hud
     if (!this.foot) audio.loop('engine', 'Car_Engine_Loop', 0.35 + Math.abs(car.speed) / 20 * 0.3, 0.7 + Math.abs(car.speed) / 20 * 1.1);
     setHud('hud-speed', this.foot ? 'ON FOOT' : `${Math.round(Math.abs(car.speed) * 3.6)} KM/H`);
@@ -1095,7 +1229,8 @@ export class Drive {
     bar.querySelector('.lbl').textContent = this.damage >= 1 ? 'VAN WRECKED' : `VAN ${Math.round(hp * 100)}%`;
     const toD = this.dest.clone().sub(me); const dist = Math.hypot(toD.x, toD.z);
     const camF = new THREE.Vector3(); this.camera.getWorldDirection(camF);
-    const aim = this.foot && this.dir === 'home' ? car.pos.clone().sub(me) : toD;
+    // free roam: to the target's house, or to the county line while the police are after you
+    const aim = this.foot && this.dir === 'home' ? car.pos.clone().sub(me) : this.free && this.targetPos && !this.cops.length ? this.targetPos.clone().sub(me) : toD;
     const ang = Math.atan2(aim.x, aim.z) - Math.atan2(camF.x, camF.z);
     $('hud-arrow').style.transform = `translateX(-50%) rotate(${-ang}rad)`;
     if ((this.mapT = (this.mapT || 0) - dt) <= 0) { this.mapT = 1 / 30; const l = Math.hypot(camF.x, camF.z) || 1; this.drawMinimap(me, { x: camF.x / l, z: camF.z / l }); }

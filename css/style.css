@@ -349,3 +349,16 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 .touch-input #confirm .key, .touch-input .pause-panel .hint { display: none; }
 .freeroam { display: flex; gap: 12px; align-items: center; margin: 4px 0 12px; padding: 10px; border: 1px dashed #5a2020; }
 .freeroam span { color: #aaa; font-size: 12px; line-height: 1.4; }
+/* graphics lost / blocked */
+#gfx { position: fixed; inset: 0; z-index: 9998; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.82); }
+#gfx .panel { max-width: min(480px, 90vw); padding: 18px 20px; text-align: center; line-height: 1.45; }
+#gfx h1 { margin: 0 0 10px; font-size: 22px; color: #ff4040; }
+#gfx p { margin: 8px 0; color: #ccc; font-size: 14px; }
+#gfx .btn { margin-top: 10px; }
+/* the naughty list opened on the road (free roam) */
+#list-btn { pointer-events: auto; font-size: 13px; padding: 4px 10px; }
+#list-btn[hidden] { display: none; }
+.list-panel { width: min(720px, 94vw); max-height: 92vh; overflow-y: auto; text-align: left; }
+.list-panel h1, .list-panel .sub { text-align: center; }
+.list-panel .list { margin-bottom: 14px; }
+.list-panel .btns { align-items: center; }

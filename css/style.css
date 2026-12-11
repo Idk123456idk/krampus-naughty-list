@@ -362,3 +362,13 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 .list-panel h1, .list-panel .sub { text-align: center; }
 .list-panel .list { margin-bottom: 14px; }
 .list-panel .btns { align-items: center; }
+/* AR mode */
+#screen > .ar-ui { position: fixed; inset: 0; pointer-events: none; }
+.ar-ui #ar-hand { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ar-ui .ar-top { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); width: min(720px, 92vw); text-align: center; font-size: 15px; line-height: 1.4; color: #fff; text-shadow: 2px 2px 0 #000; background: rgba(0,0,0,0.45); padding: 8px 12px; }
+.ar-ui .ar-top .neg { color: #ff6060; }
+.ar-ui .ar-bar { position: absolute; left: 12px; right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); display: flex; gap: 10px; justify-content: space-between; align-items: center; }
+.ar-ui .ar-bar .btn { pointer-events: auto; }
+.ar-ui .ar-pick { display: flex; gap: 6px; }
+.ar-info p { margin: 0 0 10px; color: #ccc; font-size: 14px; line-height: 1.45; }
+.ar-info .dim { color: #888; font-size: 12px; }

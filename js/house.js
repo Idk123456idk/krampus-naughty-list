@@ -409,6 +409,7 @@ export class House {
     this.over = true;
     audio.play('door_open', { vol: 0.6 }); audio.play('jingle_bells_2', { vol: 0.25 });
     j.exitEntry = h.id;
+    j.footHp = this.k.hp;   // wounds from inside come out with you
     j.heat = j.heat || this.policeT >= 0 || this.copsArrived;
     const caller = this.victims.find(v => v.callT > 0 && !['dead', 'escaped', 'stagger'].includes(v.state));
     if (caller && !j.policeCalled) j.indoorCallT = caller.callT;
@@ -757,8 +758,9 @@ export class House {
     this.pool(v, gore);
     if (!wasAsleep && !(execution && w?.quiet)) this.voice(v, 1);
     log(text.replaceAll('{n}', n), 'red');
-    j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay: v.cop ? 35 : Math.round(j.def.bounty * 0.3) });
-    if (j.free && !v.cop) log(`${fullName(v.p)} - naughty. +${Math.round(j.def.bounty * 0.3)}`, 'gold');
+    // free roam pays for police only
+    j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay: v.cop ? 35 : j.free ? 0 : Math.round(j.def.bounty * 0.3) });
+    if (j.free && v.cop) log('Pig in a blanket. +35', 'gold');
     if (v.isTarget) {
       j.killedTarget = true;
       audio.play('pencil_scribble', { vol: 0.8 });

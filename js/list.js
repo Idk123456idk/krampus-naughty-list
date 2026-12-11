@@ -60,6 +60,9 @@ export function makeList(houses, listNo) {
   return jobs;
 }
 
+// a random person of a type (civ, doc, police, ...), for people met outside
+export const randomPerson = (type) => person(type);
+
 export const fullName = (p) => p.last ? `${p.first} ${p.last}` : p.first;
 
 // ---- portraits ---------------------------------------------------------------

@@ -89,7 +89,7 @@ export class Hub {
   }
   render() {
     const d = save.data;
-    const tabs = [['list', 'NAUGHTY LIST'], ['upgrades', 'UPGRADES'], ['armory', 'ARMORY'], ['tools', 'GEAR'], ['skins', 'SKINS'], ['vans', 'VANS'], ['touch', 'TOUCH'], ...(navigator.mediaDevices?.getUserMedia ? [['ar', 'AR']] : [])];
+    const tabs = [['list', 'NAUGHTY LIST'], ['upgrades', 'UPGRADES'], ['armory', 'ARMORY'], ['tools', 'GEAR'], ['skins', 'SKINS'], ['vans', 'VANS'], ['touch', 'TOUCH'], ['hands', 'HANDS']];
     const lv = d.upgrades;
     const el = screen(`
       <div class="hub">
@@ -117,7 +117,7 @@ export class Hub {
     if (this.tab === 'skins') this.renderShop(R, 'SKINS', 'Wear a different face for the job.', SKINS, 'skins', 'skin', () => '');
     if (this.tab === 'vans') this.renderVans(R);
     if (this.tab === 'touch') this.game.touch.renderSettings(R);
-    if (this.tab === 'ar') this.renderAR(R);
+    if (this.tab === 'hands') this.renderHands(R);
   }
   async renderList(R) {
     const d = save.data;
@@ -181,15 +181,15 @@ export class Hub {
       audio.play('coins_gather_medium', { vol: 0.8 }); audio.play('weapon_upgrade', { vol: 0.7 }); this.render();
     });
   }
-  renderAR(R) {
-    R.innerHTML = `<h2>AUGMENTED REALITY</h2><div class="sub">Bring a household into your own room.</div>
-      <div class="ar-info">
-        <p>The camera of your iPad becomes the window. Point it at the floor (or hold it over a table for a household in miniature) and tap to set them down. They stand where you put them.</p>
-        <p>Then reach in front of the camera: pinch thumb and index finger on someone to pick them up, swing them around, let go to drop them, flick to throw them. A finger on the screen works too.</p>
-        <p class="dim">Turn and tilt the iPad as you like, but stay where you are: the iPad cannot see the room, so the household slides when you walk. Needs camera and motion access.</p>
+  renderHands(R) {
+    R.innerHTML = `<h2>KRAMPUS' HANDS</h2><div class="sub">His hands are yours.</div>
+      <div class="hands-info">
+        <p>You stand in a family's living room, seen through Krampus' eyes. The front camera of your iPad watches your hands, and Krampus' hands copy them, every finger.</p>
+        <p>Reach towards the screen to reach into the room; he leans and crouches after you. Make a fist or pinch on someone to grab them, swing them around, open your hand to drop them, flick to throw them. A fast open hand knocks them over.</p>
+        <p class="dim">Keep both hands where the camera can see them, with some light on them. No camera? The mouse or a finger on the screen works too: move to reach, hold to grab, scroll the mouse wheel to reach deeper.</p>
       </div>
-      <button class="btn big" id="ar-start">START AR</button>`;
-    R.querySelector('#ar-start').onclick = () => { audio.play('growl', { vol: 0.5 }); this.game.startAR(); };
+      <button class="btn big" id="hands-start">ENTER THE ROOM</button>`;
+    R.querySelector('#hands-start').onclick = () => { audio.play('growl', { vol: 0.5 }); this.game.startHands(); };
   }
   renderVans(R) {
     this.renderShop(R, 'VANS', 'Something to haul the sack in. Armor is how many police rams it takes; repairs at the lair are free.', CARS, 'cars', 'car', c => `ARMOR ${c.armor} · SPEED x${(c.speed || 1).toFixed(2)}`);

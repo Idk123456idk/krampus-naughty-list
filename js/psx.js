@@ -39,8 +39,6 @@ export class PSXRenderer {
     this.resize();
     addEventListener('resize', () => this.resize());
   }
-  // lines of the low-res picture (240 normally; the AR mode wants the camera image sharper)
-  setBaseHeight(h) { if (this.baseH !== h) { this.baseH = h; this.resize(); } }
   resize() {
     const w = innerWidth, h = innerHeight;
     this.renderer.setSize(w, h, false);

@@ -91,7 +91,26 @@ export class Ragdoll {
     this.wake();
   }
 
+  // Hold one joint where a hand puts it (the AR mode): the rest of the body hangs and swings from it.
+  pin(key, target) {
+    const p = this.p[key]; if (!p) return;
+    if (this.pinned && this.pinned.p !== p) this.unpin();
+    if (!this.pinned) this.pinned = { p, w: p.w, target: new THREE.Vector3() };
+    this.pinned.target.copy(target);
+    p.w = 0;   // the hand is stronger than the body: constraints never pull the held joint
+    this.wake();
+  }
+  movePin(target) { if (this.pinned) { this.pinned.target.copy(target); this.wake(); } }
+  // Let go. vel (m/s): the hand's speed at that moment, so a quick flick throws the body.
+  unpin(vel = null) {
+    const pin = this.pinned; if (!pin) return;
+    pin.p.w = pin.w; this.pinned = null;
+    if (vel) for (const p of Object.values(this.p)) p.old.copy(p.pos).addScaledVector(vel, -STEP);
+    this.wake();
+  }
+
   update(dt) {
+    if (this.pinned) { this.age = 0; this.asleep = false; }
     if (this.asleep) return;
     this.impactT -= dt;
     this.acc = Math.min(this.acc + dt, STEP * 4);
@@ -101,7 +120,9 @@ export class Ragdoll {
   step() {
     const ps = Object.values(this.p);
     let motion = 0;
+    const held = this.pinned?.p;
     for (const p of ps) {
+      if (p === held) { p.old.copy(p.pos); p.pos.copy(this.pinned.target); p.prev.copy(p.pos); continue; }
       const vx = (p.pos.x - p.old.x) * DAMP, vy = (p.pos.y - p.old.y) * DAMP, vz = (p.pos.z - p.old.z) * DAMP;
       p.old.copy(p.pos); p.prev.copy(p.pos);
       p.pos.x += vx; p.pos.y += vy - GRAVITY * STEP * STEP; p.pos.z += vz;
@@ -112,7 +133,7 @@ export class Ragdoll {
       for (const l of this.links) this.solve(l.a, l.b, l.d, l.s, false);
       for (const l of this.mins) this.solve(l.a, l.b, l.d, 1, true);
     }
-    for (const p of ps) { this.collide(p); motion = Math.max(motion, p.pos.distanceTo(p.old)); }
+    for (const p of ps) { if (p !== held) this.collide(p); motion = Math.max(motion, p.pos.distanceTo(p.old)); }
     // settle: when it has stopped moving, or once it has had plenty of time to land
     this.age += STEP;
     if (motion < 0.003) { if ((this.still += STEP) > 0.5) this.asleep = true; } else this.still = 0;

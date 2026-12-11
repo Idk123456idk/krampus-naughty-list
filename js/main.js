@@ -6,6 +6,7 @@ import { save } from './save.js';
 import { Hub } from './hub.js';
 import { Drive } from './drive.js';
 import { House } from './house.js';
+import { AR } from './ar.js';
 import { TouchControls } from './touch.js';
 import { $, screen, fade, hud, esc, clearLog, showError, log, gfxNotice } from './ui.js';
 import { WEAPONS } from './data.js';
@@ -165,7 +166,7 @@ class Game {
     }
     save.write();
     prog(0.65, 'Waking Frostmill County...');
-    this.hub = new Hub(this); this.drive = new Drive(this); this.house = new House(this);
+    this.hub = new Hub(this); this.drive = new Drive(this); this.house = new House(this); this.ar = new AR(this);
     await this.hub.build();
     prog(1, '');
     $('loading').classList.add('hidden');
@@ -225,6 +226,13 @@ class Game {
   }
   // a name picked from the list at the lair: the night starts with them as the target
   startJob(job) { return this.startFreeRoam(job); }
+  // AR (from the lair). The camera and tilt sensor are asked for right away, inside the tap: iPadOS insists.
+  startAR() {
+    if (this.switching) return;
+    this.ar.requestAccess();
+    return this.transition(async () => { await fade(true); screen(''); await this.setMode(this.ar); await fade(false); });
+  }
+  leaveAR() { return this.transition(async () => { await fade(true); await this.setMode(this.hub); await fade(false); }); }
   enterHouse(entry) { return this.transition(() => this._enterHouse(entry)); }
   async _enterHouse(entry) {
     this.job.entry = entry;

@@ -184,9 +184,9 @@ export class Hub {
   renderHands(R) {
     R.innerHTML = `<h2>KRAMPUS' HANDS</h2><div class="sub">His hands are yours.</div>
       <div class="hands-info">
-        <p>You stand in a family's living room, seen through Krampus' eyes. The front camera of your iPad watches your hands, and Krampus' hands copy them, every finger.</p>
-        <p>Reach towards the screen to reach into the room; he leans and crouches after you. Make a fist or pinch on someone to grab them, swing them around, open your hand to drop them, flick to throw them. A fast open hand knocks them over.</p>
-        <p class="dim">Keep both hands where the camera can see them, with some light on them. No camera? The mouse or a finger on the screen works too: move to reach, hold to grab, scroll the mouse wheel to reach deeper.</p>
+        <p>A family's living room lies open below you like a dollhouse, the people in it no bigger than chess pieces next to Krampus' giant hands. The front camera of your iPad watches your hands, and his copy them, every finger.</p>
+        <p>Move a hand over someone: a red ring shows who it would take. Make a fist or pinch to pick them up, wherever the hand is. Bring your hand closer to the camera to lower his into the room. Open to drop them, swing to throw, sweep an open hand through them to knock them over.</p>
+        <p class="dim">Keep your hands where the camera can see them, with some light on them. No camera? The mouse or a finger on the screen works too: move over someone, hold to pick them up, scroll the mouse wheel to raise or lower the hand.</p>
       </div>
       <button class="btn big" id="hands-start">ENTER THE ROOM</button>`;
     R.querySelector('#hands-start').onclick = () => { audio.play('growl', { vol: 0.5 }); this.game.startHands(); };

@@ -439,8 +439,9 @@ export class House {
     } else if (h.id === 'tree') {
       if (this.calledCard) return;
       this.calledCard = true; j.card = true;
+      const m = this.game.mission(); if (m) m.card = true;
       audio.play('coin_collect', { vol: 0.7, rate: 0.6 }); audio.play('jingle_bells_1', { vol: 0.4 });
-      log('You leave a lump of coal under the tree. They\'ll know who did this.', 'gold');
+      log(`You leave a lump of coal under the tree. They'll know who did this.${m ? ' +15' : ''}`, 'gold');
     }
   }
 
@@ -570,7 +571,11 @@ export class House {
     this.weaponHitSound(w.kind, true);
     this.blood.burst(hitPos, 70 * gore, 3.2, dir, fy);
     this.gore.splash(hitPos, dir, 0.3 * gore);
-    if (v.overkill < 5) { v.overkill++; this.job.overkill++; }
+    if (v.overkill < 5) {
+      v.overkill++; this.job.overkill++;
+      const m = this.game.mission();
+      if (m && m.overkill < 15) m.overkill++;   // pays 2 a mutilation, up to 30
+    }
     v.ragdoll?.impulse(hitPos, dir, 2.2 + gore * 1.2);
     const torsoGone = v.lost?.includes('Spine1');
     const limbs = (torsoGone ? ['LeftLeg', 'RightLeg'] : ['LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'Head']).filter(l => !v.lost?.includes(l));
@@ -760,9 +765,13 @@ export class House {
     this.pool(v, gore);
     if (!wasAsleep && !(execution && w?.quiet)) this.voice(v, 1);
     log(text.replaceAll('{n}', n), 'red');
-    // free roam pays for police only
-    j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay: v.cop ? 35 : j.free ? 0 : Math.round(j.def.bounty * 0.3) });
-    if (j.free && v.cop) log('Pig in a blanket. +35', 'gold');
+    // police always pay; at a target's house so does the rest of the household (a random house pays nothing else)
+    const m = this.game.mission(), household = m && !v.cop && !v.isTarget;
+    const pay = v.cop && !v.isTarget ? 35 : household ? Math.round(m.bounty * 0.3) : 0;
+    j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay, mission: m?.id });
+    if (household) { m.household.push(pay); log(`Naughty household. +${pay}`, 'gold'); }
+    if (m && v.isTarget) m.killed = true;
+    if (v.cop && !v.isTarget) log('Pig in a blanket. +35', 'gold');
     if (v.isTarget) {
       j.killedTarget = true;
       if (j.free) this.game.crossOff((save.data.list || []).find(e => e.id === v.p.id));
@@ -781,6 +790,7 @@ export class House {
     if (v.aware >= 1 && ['flee', 'openingDoor', 'fight', 'cower', 'stagger', 'hide', 'hidden'].includes(v.state)) return;
     v.aware = 1; this.wake(v); if (v.act === 'sit') v.act = 'stand';
     this.job.spotted = true;
+    const m = this.game.mission(); if (m) m.seen = true;
     if (v.cop) this.say(v, pick(COP_LINES), 'alert'); else if (v.monster) this.say(v, pick(MONSTER_LINES), 'alert'); else this.say(v, pick(SPOTTED_LINES), 'alert');
     this.voice(v, 1);
     if (!this.screamed) { this.screamed = true; audio.play('jumpscare2', { vol: 0.5, dur: 2.5 }); }
@@ -1082,9 +1092,11 @@ export class House {
         v.state = 'escaped';
         v.actor.root.visible = false;
         v.actor.setPhone(false);
-        this.job.outside.push({ p: v.p, height: v.height, hp: v.hp, speed: v.arch.speed, callT: v.callT || 0 });
+        const m = this.game.mission();
+        this.job.outside.push({ p: v.p, height: v.height, hp: v.hp, speed: v.arch.speed, callT: v.callT || 0, mission: m?.id });
         v.callT = 0;
         this.job.escaped.push(fullName(v.p));
+        if (m && !v.isTarget && !v.cop) m.escaped.push(fullName(v.p));
         audio.play('door_open', { vol: 0.7 });
         log(`${v.p.first} made it out the front door!`, 'blue');
         if (v.isTarget) { this.job.targetEscaped = true; log(`${fullName(v.p)} is outside.`, 'red'); }

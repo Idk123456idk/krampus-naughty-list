@@ -122,7 +122,7 @@ export class Hub {
   async renderList(R) {
     const d = save.data;
     R.innerHTML = `<h2>THE NAUGHTY LIST</h2><div class="sub">Checked twice. Every name has to go.</div>
-      <div class="freeroam"><button class="btn big" id="freeroam">FREE ROAM</button><span>Drive anywhere in Frostmill County and break into any house. HUNT a name below, or open the list on the road (L), and their house is marked: cross them off for their bounty. Only list names and police pay. Get back to the county line to collect.</span></div>
+      <div class="freeroam"><button class="btn big" id="freeroam">FREE ROAM</button><span>Drive anywhere in Frostmill County and break into any house. HUNT a name below, or open the list on the road (L), and their house is marked: cross them off for their bounty. At a target's house the whole household pays too, and so do mutilations, a kill nobody saw and the calling card; no one walks the streets while you hunt. Police pay anywhere. Get back to the county line to collect.</span></div>
       <div class="list"><h3>~ LIST No. ${d.listNo - 1} ~</h3>${d.list.map((j, i) => this.entryHTML(j, i)).join('')}</div>
       <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
         <button class="btn" id="reroll">Check it twice (new list) · &#9670; 30</button>

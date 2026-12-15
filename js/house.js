@@ -11,6 +11,8 @@ import { CLIP } from './psx.js';
 import { $, hud, setHud, log, tip, Labels, screen, esc } from './ui.js';
 import { WEAPONS, ARCHETYPES, perks, KILL_TEXT, DECAP_TEXT, STEALTH_TEXT, BISECT_TEXT, HEADPOP_TEXT, GUTS_TEXT, BLEED_TEXT, SPOTTED_LINES, COP_LINES, MONSTER_LINES, SUS_LINES, POWER_LINES, ROSTER } from './data.js';
 import { fullName } from './list.js';
+import { keepHalf, otherHalf, sideAxis } from './chainsaw.js';
+import { pack, sackRoom, sackSize, police, starText } from './wanted.js';
 
 const OPEN_DOOR_SECONDS = 1, PHONE_SECONDS = 2;
 const PISTOL = { id: 'pistol', file: 'Pistol_1', len: 0.3, grip: 0.35, gun: true, kind: 'gun' };
@@ -93,6 +95,7 @@ export class House {
     this.camDist = 9 * houseScale;
     this.camMaxDist = 13 * houseScale;
     this.calledCard = false; this.screamed = false;
+    this.cop = police();   // how hard the police come, from the wanted level
     // killer
     const w = WEAPONS.find(x => x.id === save.data.weapon);
     const ka = await Actor.create(save.data.skin, 2.1);
@@ -139,6 +142,7 @@ export class House {
       log('The lock gives with a soft click. You slip inside.', 'grey');
     }
     if (save.has('cutter')) log('You snipped the phone line on the way in.', 'grey');
+    if (w.vsplit) audio.loop('saw', 'Car2_Engine_Loop', 0.1, 1.9);
     // botched lockpicking: the household heard the rattling at the back
     if (job.lockNoise) {
       for (const v of this.victims) { if (v.act === 'sleep' && Math.random() < 0.5) continue; this.wake(v); v.state = 'sus'; v.susPos = spot.p.clone(); v.susT = 4; v.aware = 0.4; this.goTo(v, v.floor, spot.p, false); this.say(v, pick(['Who\'s at the back door?', 'Did you hear that?', 'Is someone out there?']), 'sus'); }
@@ -146,7 +150,8 @@ export class House {
     }
     hud(true);
     this.updateObjective();
-    setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nRIGHT-CLICK  STOP   X  LEAVE');
+    setHud('hud-help', 'CLICK  WALK / ATTACK / USE\nDOUBLE-CLICK or SHIFT  RUN\nQ / E  ROTATE VIEW   WHEEL  ZOOM\nG  BODY INTO THE SACK\nRIGHT-CLICK  STOP   X  LEAVE');
+    setHud('hud-wanted', starText(this.cop.s));
     $('hud-help').style.whiteSpace = 'pre';
     this.weaponHud();
     this.updateHp();
@@ -184,7 +189,8 @@ export class House {
   exit() {
     this.ready = false;
     this.scene.remove(this.group);
-    for (const v of this.victims || []) v.actor.dispose();
+    for (const v of this.victims || []) { v.actor.dispose(); v.half?.actor.dispose(); }
+    audio.stopLoop('saw');
     this.k?.actor.dispose();
     this.disposeParts();
     this.labels.clear(); tip('');
@@ -335,7 +341,7 @@ export class House {
     const t = this.pickAt(e.clientX, e.clientY);
     let text = '', cur = 'crosshair';
     if (t?.type === 'victim') { const v = t.v; text = `${v.isTarget ? '[TARGET] ' : ''}${fullName(v.p)} - ${v.act === 'sleep' || v.act === 'bath' ? 'KILL (asleep)' : v.aware < 1 && v.state !== 'flee' && v.state !== 'fight' ? 'KILL (unaware)' : 'ATTACK'}`; cur = 'pointer'; }
-    else if (t?.type === 'corpse') { text = t.v.overkill < 5 ? `${t.v.p.first}'s body - KEEP GOING` : `${t.v.p.first}'s remains`; cur = 'pointer'; }
+    else if (t?.type === 'corpse') { text = (t.v.overkill < 5 ? `${t.v.p.first}'s body - KEEP GOING` : `${t.v.p.first}'s remains`) + '  ·  G: INTO THE SACK'; cur = 'pointer'; }
     else if (t?.type === 'hotspot') { text = t.h.label; cur = 'pointer'; if (t.h.id === 'breaker' && !this.power) text = 'BREAKER PANEL - wrecked'; }
     else if (t?.type === 'floor') text = '';
     this.game.canvas.style.cursor = cur;
@@ -344,7 +350,7 @@ export class House {
   stop() {
     const k = this.k;
     if (!k || k.dead || this.over) return;
-    k.path = []; k.goal = null; k.target = null; k.useHot = null; k.leaving = false;
+    k.path = []; k.goal = null; k.target = null; k.useHot = null; k.leaving = false; k.pack = null;
   }
   zoom(direction) { if (this.ready) this.camDist = clamp(this.camDist + direction * 0.8, 5, this.camMaxDist); }
   onDown(e) {
@@ -352,7 +358,7 @@ export class House {
     if (e.button === 2) { this.stop(); return; }
     const t = this.pickAt(e.clientX, e.clientY); if (!t) return;
     const k = this.k; const run = this.game.keys.has('ShiftLeft') || this.game.keys.has('ShiftRight');
-    k.target = null; k.useHot = null; k.leaving = false;
+    k.target = null; k.useHot = null; k.leaving = false; k.pack = null;
     this.closeLeave();
     if (t.type === 'victim' || t.type === 'corpse') { k.target = t.v; k.run = run || t.v.state === 'flee'; this.goTo(k, t.v.floor, t.v.pos, k.run); k.repathT = 0; }
     else if (t.type === 'hotspot') { k.useHot = t.h; this.goTo(k, t.h.floor, t.h.stand, run); }
@@ -364,6 +370,7 @@ export class House {
     if (e.code === 'KeyQ') this.camYawT += Math.PI / 2;
     if (e.code === 'KeyE') this.camYawT -= Math.PI / 2;
     if (e.code === 'KeyX') this.leave();
+    if (e.code === 'KeyG') this.startPack();
     if (e.code === 'Enter' && this.leaveAsk) this.doLeave();
   }
   // Escape closes the leave question before it would pause the game.
@@ -438,7 +445,7 @@ export class House {
       if (curious) this.later(() => { if (curious.state === 'idle' || curious.state === 'walk') { curious.state = 'sus'; curious.susPos = this.spots.breaker.clone(); curious.susT = 6; if (curious.act === 'sit') curious.act = 'stand'; this.goTo(curious, 0, this.spots.breaker, false); this.say(curious, 'I\'ll go check the breaker...'); } }, 2500);
     } else if (h.id === 'tree') {
       if (this.calledCard) return;
-      this.calledCard = true; j.card = true;
+      this.calledCard = true; j.card = true; j.cards = (j.cards || 0) + 1;
       const m = this.game.mission(); if (m) m.card = true;
       audio.play('coin_collect', { vol: 0.7, rate: 0.6 }); audio.play('jingle_bells_1', { vol: 0.4 });
       log(`You leave a lump of coal under the tree. They'll know who did this.${m ? ' +15' : ''}`, 'gold');
@@ -466,6 +473,7 @@ export class House {
     else if (anim === 'sweep') audio.play('whoosh_2', { vol: 0.6, rate: 0.7 * r });
     else if (anim === 'slash') { audio.play('swipe', { vol: 0.6, rate: 1.35 * r }); if (w.combo && k.combo) audio.play('sword_unsheath', { vol: 0.25, rate: 1 + k.combo * 0.15 }); }
     else if (anim === 'saw') audio.play('razor_buzz', { vol: 0.45, rate: r });
+    if (w.vsplit) { audio.play('drill_whizz', { vol: 0.6, rate: 0.5 * r }); audio.play('Car2_Engine_Start_Up', { vol: 0.35, rate: 1.6 }); }
     else if (anim === 'stab' || anim === 'thrust') audio.play('swipe', { vol: 0.45, rate: 1.2 * r });
     else if (anim !== 'gun') audio.play(pick(['whoosh_1', 'whoosh_2', 'swipe']), { vol: 0.5, rate: r });
     return true;
@@ -664,6 +672,66 @@ export class House {
     this.blood.spray(waist, 3, 90, fy, () => new THREE.Vector3(rand(-1, 1), 1, rand(-1, 1)), 2.6);
     audio.play('crunch_splat_2', { vol: 1, rate: 0.7 }); audio.play('squelching_4', { vol: 1, rate: 0.6 });
   }
+  // The chainsaw: straight down the middle. This body keeps its left half and a second copy falls away as the right.
+  vsplit(v, dir) {
+    const fy = this.floorY[v.floor], a = v.actor, job = this.job;
+    v.split = true; v.gutted = true;
+    keepHalf(a, 1);
+    const side = sideAxis(a), chest = a.boneWorld('Spine1');
+    v.ragdoll?.push(side.clone().setY(0.2).normalize(), 2.6);
+    // the cut: a sheet of blood from the crown to the groin, and everything that was inside
+    for (const b of ['Head', 'Neck', 'Spine2', 'Spine1', 'Spine', 'Hips']) {
+      const p = a.boneWorld(b);
+      this.blood.burst(p, 70, 3.6, side, fy); this.blood.burst(p, 70, 3.6, side.clone().negate(), fy);
+    }
+    this.blood.spray(() => a.boneWorld('Spine1'), 3.5, 140, fy, () => new THREE.Vector3(rand(-1, 1), 1.3, rand(-1, 1)), 3.4);
+    this.gore.guts.spawn(chest.clone(), side.clone().negate().setY(0.15), () => a.boneWorld('Spine'));
+    this.gore.guts.spawn(chest.clone(), dir.clone().setY(0.2), null);
+    this.gore.gibBurst(chest, dir, 18, 3.6, ['organ', 'organ', 'meat', 'meat', 'bone', 'brain']);
+    this.gore.gibBurst(a.boneWorld('Head'), dir, 6, 2.6, ['brain', 'bone', 'tooth']);
+    this.gore.splash(chest, side, 1.8); this.gore.splash(chest, side.clone().negate(), 1.8);
+    audio.play('crunch_splat', { vol: 1, rate: 0.6 }); audio.play('squelching_4', { vol: 1, rate: 0.55 }); audio.play('bone_snap', { vol: 0.9, rate: 0.7 });
+    bloodFlash(0.8); addShake(1);
+    otherHalf(a, v.lost || []).then(b => {
+      if (this.job !== job || v.packed) { b.dispose(); return; }
+      this.group.add(b.root);
+      b.root.visible = a.root.visible;
+      let rag = null;
+      try {
+        rag = new Ragdoll(b, { map: this.gore.map, floorY: fy, onImpact: (p, n, s) => this.bodyImpact(p, n, s) });
+        rag.push(side.clone().negate().setY(0.2).normalize(), 2.6);
+      } catch (e) { console.warn('half ragdoll', e); }
+      v.half = { actor: b, ragdoll: rag };
+    }).catch(e => console.warn('other half', e));
+  }
+  // ---- the sack: a body packed away (and burned at the lair) is a body the police never find
+  canPack() {
+    const k = this.k;
+    return !!k && !k.dead && !this.over && this.victims.some(v => v.state === 'dead' && !v.packed && v.floor === k.floor && v.pos.distanceTo(k.pos) < 9);
+  }
+  startPack() {
+    const k = this.k;
+    if (!this.ready || !k || k.dead || this.over) return;
+    let best = null, bd = 9;
+    for (const v of this.victims) {
+      if (v.state !== 'dead' || v.packed || v.floor !== k.floor) continue;
+      const d = v.pos.distanceTo(k.pos); if (d < bd) { bd = d; best = v; }
+    }
+    if (!best) { log('No body close enough to pack.', 'grey'); return; }
+    if (sackRoom() <= 0) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    k.target = null; k.useHot = null; k.leaving = false; k.pack = best; k.repathT = 0;
+    this.goTo(k, best.floor, best.pos, k.run);
+  }
+  packBody(v) {
+    if (!pack(this.job, v.rec, fullName(v.p), v.cop)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    v.packed = true; v.ragdoll = null; v.floor = -1;
+    v.actor.root.visible = false;
+    if (v.half) { v.half.actor.root.visible = false; v.half.ragdoll = null; }
+    this.labels.remove?.(v.key);
+    audio.play('clothing_thud', { vol: 0.8, rate: 0.7 }); audio.play('squelching_2', { vol: 0.5, rate: 0.6 });
+    log(`You stuff ${v.p.first} into the sack. Nobody will find this one. (${sackSize() - sackRoom()}/${sackSize()})`, 'red');
+    this.updateObjective();
+  }
   knockback(v, dir, dist) {
     const l = Math.hypot(dir.x, dir.z) || 1;
     if (v.ragdoll) { v.ragdoll.push(new THREE.Vector3(dir.x / l, 0.25, dir.z / l), dist * 3); return; }
@@ -742,7 +810,8 @@ export class House {
       const decapChance = !w.decap ? 0 : execution && w.execDecap ? 1 : execution ? w.decap + 0.2 : w.decap;
       const popChance = (w.headpop || 0) + (info.crit ? 0.35 : 0);
       let special = false;
-      if (w.bisect && Math.random() < w.bisect && !(execution && w.execDecap)) { this.bisect(v, dir); text = pick(BISECT_TEXT); special = true; }
+      if (w.vsplit) { this.vsplit(v, dir); text = (execution ? pick(STEALTH_TEXT) + ' ' : '') + pick(w.kills); special = true; }
+      else if (w.bisect && Math.random() < w.bisect && !(execution && w.execDecap)) { this.bisect(v, dir); text = pick(BISECT_TEXT); special = true; }
       else if (Math.random() < decapChance) {
         const neck = v.actor.boneWorld('Head');
         v.actor.hideBone('Head'); v.lost = [...(v.lost || []), 'Head'];
@@ -752,7 +821,7 @@ export class House {
         this.gore.splash(neck, dir, 0.8);
         audio.play('bone_snap', { vol: 1 }); audio.play('squelching_4', { vol: 1, rate: 0.8 });
       } else if (popChance && Math.random() < popChance * (w.gun ? (info.near < 2.5 ? 1 : 0.25) : 1)) { this.headpop(v, dir); text = pick(HEADPOP_TEXT); special = true; }
-      if (w.guts && !v.gutted && Math.random() < w.guts) {
+      if (w.guts && !v.gutted && !special && Math.random() < w.guts) {
         this.spillGuts(v, dir, w.gun ? 3 : 1);
         if (!w.gun && !special) text += ' ' + pick(GUTS_TEXT);
       }
@@ -768,7 +837,8 @@ export class House {
     // police always pay; at a target's house so does the rest of the household (a random house pays nothing else)
     const m = this.game.mission(), household = m && !v.cop && !v.isTarget;
     const pay = v.cop && !v.isTarget ? 35 : household ? Math.round(m.bounty * 0.3) : 0;
-    j.kills.push({ name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay, mission: m?.id });
+    v.rec = { name: fullName(v.p), target: v.isTarget, cop: v.cop && !v.isTarget, pay, mission: m?.id };
+    j.kills.push(v.rec);
     if (household) { m.household.push(pay); log(`Naughty household. +${pay}`, 'gold'); }
     if (m && v.isTarget) m.killed = true;
     if (v.cop && !v.isTarget) log('Pig in a blanket. +35', 'gold');
@@ -824,7 +894,8 @@ export class House {
     if (v.callT > 0) {
       v.callT = Math.max(0, v.callT - dt);
       if (v.callT === 0) {
-        this.job.policeCalled = true; this.job.heat = true; this.policeT = 40;
+        this.job.policeCalled = true; this.job.heat = true; this.policeT = this.cop.arrive;
+        this.job.calls = (this.job.calls || 0) + 1;
         log(`${v.p.first} got through. POLICE ARE COMING.`, 'blue');
         audio.play('synth_warning', { vol: 0.45 });
         return 0;
@@ -967,6 +1038,13 @@ export class House {
       if (sw.t >= sw.dur) { k.swing = null; k.state = 'idle'; if (v && v.state === 'dead' && v.overkill === 0 && v === k.target) k.target = null; }
       this.place(k); return;
     }
+    // walking over to a body to bag it
+    if (k.pack) {
+      const v = k.pack;
+      if (v.packed || v.floor !== k.floor && !k.goal) k.pack = null;
+      else if (v.floor === k.floor && (Math.hypot(v.pos.x - k.pos.x, v.pos.z - k.pos.z) < 1.6 || !k.goal && Math.hypot(v.pos.x - k.pos.x, v.pos.z - k.pos.z) < 3)) { k.path = []; k.goal = null; k.pack = null; this.packBody(v); }
+      else if ((k.repathT -= dt) <= 0) { k.repathT = 0.4; this.goTo(k, v.floor, v.pos, k.run); }
+    }
     // chasing a victim / corpse
     if (k.target) {
       const v = k.target;
@@ -1009,7 +1087,7 @@ export class House {
   }
   updateVictim(v, dt) {
     const k = this.k;
-    if (v.state === 'escaped') return;
+    if (v.state === 'escaped' || v.packed) return;
     v.t += dt; v.lineT -= dt;
     const fy = this.floorY[v.floor];
     if (v.kb && !v.deadInBed) this.applyKnockback(v, dt);
@@ -1019,6 +1097,7 @@ export class House {
         for (const bone of v.lost || []) v.ragdoll.lose(bone);
         v.ragdoll.update(dt);
         v.pos.x = v.ragdoll.hips.x; v.pos.z = v.ragdoll.hips.z;
+        if (v.half) { v.half.ragdoll?.update(dt); v.half.actor.root.visible = v.actor.root.visible; }
         if (v.actor.weapon) v.actor.updateWeapon('dead', {});
         return;
       }
@@ -1213,17 +1292,19 @@ export class House {
   }
   // Police come in waves. Each wave is bigger and better armed; a Krampus with a reputation draws a harder response.
   async copsArrive() {
-    const wave = this.wave++, rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
+    // the wanted level (P) makes every wave come sooner, bigger, tougher and better shots, and brings SWAT in earlier
+    const wave = this.wave++, rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30), P = this.cop;
     this.copsArrived = true; this.job.heat = true;
-    this.waveT = wave < 5 ? Math.max(18, 32 - wave * 4) : -1;
-    const swat = wave >= 2;
-    log(wave === 0 ? 'Red and blue through the windows. The front door bursts open.' : swat ? 'Boots on the porch. SWAT is coming through the door.' : 'Backup. More of them pile in through the front.', 'blue');
+    this.waveT = wave < 5 ? Math.max(12, Math.round((32 - wave * 4) * P.waveGap)) : -1;
+    const swat = wave >= P.swatFrom;
+    log(wave === 0 ? (swat ? `Red and blue through the windows. SWAT takes the front door off its hinges. (${starText(P.s)})` : 'Red and blue through the windows. The front door bursts open.')
+      : swat ? 'Boots on the porch. SWAT is coming through the door.' : 'Backup. More of them pile in through the front.', 'blue');
     audio.play('harsh_thud', { vol: 0.9 }); audio.play('door_open', { vol: 0.8 });
-    const n = Math.min(5, 2 + wave + (rep > 0.5 ? 1 : 0));
-    const s = 1 + wave * 0.3 + rep * 0.5;
+    const n = Math.min(6, 2 + wave + (rep > 0.5 ? 1 : 0) + P.extra);
+    const s = (1 + wave * 0.3 + rep * 0.5) * P.hp * (swat ? 1.15 : 1);
     const base = ARCHETYPES.police;
-    const arch = { ...base, label: swat ? 'SWAT' : base.label, hp: Math.round(base.hp * s), gunDmg: Math.round(base.gunDmg * (1 + wave * 0.2 + rep * 0.4)),
-      fire: swat ? [0.55, 0.85] : [0.9, 1.3], aim: Math.min(0.85, 0.66 + wave * 0.05 + rep * 0.08), speed: base.speed + wave * 0.15 };
+    const arch = { ...base, label: swat ? 'SWAT' : base.label, hp: Math.round(base.hp * s), gunDmg: Math.round(base.gunDmg * (1 + wave * 0.2 + rep * 0.4) * P.gunDmg),
+      fire: (swat ? [0.55, 0.85] : [0.9, 1.3]).map(t => t * P.fireRate), aim: Math.min(0.92, 0.66 + wave * 0.05 + rep * 0.08 + P.aim), speed: base.speed + wave * 0.15 + P.s * 0.1 };
     for (let i = 0; i < n; i++) {
       const female = Math.random() < 0.4;
       const p = { first: swat ? pick(['SWAT', 'Tactical', 'Breacher']) + ' ' + (i + 1) : pick(['Officer Daniels', 'Officer Reyes', 'Officer Burke', 'Sgt. Holt', 'Officer Kowalski', 'Officer Price']), last: '', gender: female ? 'f' : 'm', model: pick(female ? ROSTER.police_f : ROSTER.police_m), type: 'police', isTarget: false };

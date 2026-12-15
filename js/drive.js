@@ -13,6 +13,9 @@ import { buildVillage } from './village.js';
 import { outsideEntry } from './interior.js';
 import { pickLock } from './lockpick.js';
 import { Ragdoll } from './ragdoll.js';
+import { psxify } from './psx.js';
+import { keepHalf, otherHalf, sideAxis } from './chainsaw.js';
+import { police, pack, sackRoom, sackSize, starText } from './wanted.js';
 
 const CAR_R = 1.15, CAR_OFF = 1.5;      // a car is two circles, front and back
 const PISTOL = { id: 'pistol', file: 'Pistol_1', len: 0.3, grip: 0.35, gun: true, kind: 'gun' };
@@ -20,7 +23,7 @@ const MAP_R = 95, MAP_M = 260;           // minimap radius in px, metres shown t
 
 class Car {
   constructor(obj) {
-    this.obj = obj; this.pos = new THREE.Vector3(); this.heading = 0; this.speed = 0; this.steer = 0; this.spin = 0;
+    this.obj = obj; this.pos = new THREE.Vector3(); this.heading = 0; this.speed = 0; this.steer = 0; this.spin = 0; this.mass = 1;
   }
   fwd(out = new THREE.Vector3()) { return out.set(Math.sin(this.heading), 0, Math.cos(this.heading)); }
   sync() { this.obj.position.copy(this.pos); this.obj.rotation.y = this.heading; }
@@ -248,6 +251,7 @@ export class Drive {
     if (!this.group) await this.setup();
     const g = this.game, job = g.job, free = dir === 'free';
     this.dir = dir; this.free = free; this.leftStart = back; this.done = false; this.entering = false; this.arrived = false; this.busy = false; this.jolt = 0; this.choosing = false; this.loseT = 0; this.nearIdx = -1;
+    this.cop = police();   // how hard the police come, from the wanted level
     if (!back) job.carDamage = 0;
     if (!back) job.footHp = undefined;   // full health at the start of a job / night
     if (this.foot) { this.foot.actor.dispose(); this.foot = null; }
@@ -281,6 +285,7 @@ export class Drive {
     setHud('hud-objective', dir === 'to' ? `${job.def.address} - ${fullName(job.def)}` : free ? this.freeObjective() : `Get back to the ${g.world.village.startName || 'county line'}`);
     $('list-btn').hidden = !free;
     setHud('hud-coal', String(save.data.coal)); setHud('hud-timer', ''); $('hud-hp').style.display = 'none'; setHud('hud-weapon', '');
+    setHud('hud-wanted', starText(this.cop.s));
     this.carHelp();
     $('hud-help').style.whiteSpace = 'pre';
     audio.play('Car_Door_Close', { vol: 0.8 });
@@ -293,6 +298,8 @@ export class Drive {
     if (free && !back) {
       if (job.target) log(`${fullName(job.target)}. ${job.target.address}. ${job.target.sin}`, 'red');
       log(`Stop the van next to any house and press E to break in. ${g.touch.active ? 'LIST' : 'L'} opens the naughty list.`, 'red');
+      if (this.cop.s) log(`WANTED ${starText(this.cop.s)}. Every cruiser in Frostmill County has your description.`, 'blue');
+      if ((save.data.sack || []).length) log(`There are still ${save.data.sack.length} unburned ${save.data.sack.length === 1 ? 'body' : 'bodies'} in the sack. Get caught with them and they count.`, 'grey');
     }
 
     // walked here? then you come out of the house on foot and have to get back to the van
@@ -396,9 +403,10 @@ export class Drive {
     // shake the police off: stay well away from every cruiser long enough and they give up
     if (this.activeCops().length && !this.done) {
       const nearest = this.copDistance(me);
-      if (nearest > 170) this.loseT += dt; else this.loseT = 0;
-      if (this.loseT > 0) setHud('hud-timer', `COPS ${this.activeCops().length} · ${Math.round(nearest)}m · LOSING THEM ${Math.ceil(15 - this.loseT)}`);
-      if (this.loseT >= 15) {
+      const P = this.cop;
+      if (nearest > P.loseDist) this.loseT += dt; else this.loseT = 0;
+      if (this.loseT > 0) setHud('hud-timer', `COPS ${this.activeCops().length} · ${Math.round(nearest)}m · LOSING THEM ${Math.ceil(P.loseTime - this.loseT)}`);
+      if (this.loseT >= P.loseTime) {
         for (const c of this.cops) this.group.remove(c.car.obj);
         for (const n of this.outside.filter(n => n.cop)) this.removeNpc(n);
         this.cops = []; this.loseT = 0;
@@ -427,10 +435,12 @@ export class Drive {
       this.outside.push(npc);
     }
   }
-  completeOutsideCall(who) {
+  // saw: the caller saw Krampus (a call about a hit-and-run can't say who was driving)
+  completeOutsideCall(who, saw = true) {
     const job = this.game.job;
     if (job.policeCalled || job.heat) return;
     job.policeCalled = true; job.heat = true;
+    if (saw) job.calls = (job.calls || 0) + 1; else job.anonCalls = (job.anonCalls || 0) + 1;
     this.rep = Math.min(1, ((save.data.copKills || 0) + save.data.jobs * 0.5) / 30);
     log(who ? `${who} got through. POLICE ARE COMING.` : 'POLICE ARE COMING.', 'blue');
     audio.play('synth_warning', { vol: 0.45 });
@@ -456,7 +466,7 @@ export class Drive {
       if (!job.policeCalled && !job.heat && !(npc.callRetry > 0)) {
         if (!(npc.callT > 0)) npc.callT = 2;
         npc.callT = Math.max(0, npc.callT - dt);
-        if (npc.callT === 0) this.completeOutsideCall(npc.p.first);
+        if (npc.callT === 0) this.completeOutsideCall(npc.p.first, npc.saw !== false);
       } else npc.callT = 0;
       if (Math.hypot(npc.goal.x - npc.pos.x, npc.goal.z - npc.pos.z) < 0.8 && npc.road?.links.length) {
         // run down the street, away from Krampus (or his van)
@@ -504,6 +514,7 @@ export class Drive {
     const kill = this.lastKill && performance.now() - this.lastKill.t < 4000 && npc.pos.distanceTo(this.lastKill.pos) < 28;
     if (seen || kill || npc.hp < npc.maxHp) {
       npc.calm = false;
+      npc.saw = !!(seen || kill && !this.lastKill.van);
       audio.play('jumpscare2', { vol: 0.15, dur: 1.2 });
       this.outsideLabels.set(npc.key, '!', 'alert', npc.pos, this.camera);
       return false;
@@ -543,7 +554,7 @@ export class Drive {
     if (this.game.mode !== this || this.done || !this.free) { actor.dispose(); return; }
     const pos = new THREE.Vector3(road.x, 0, road.z);
     const npc = { p, actor, height, pos, goal: pos.clone(), road, lastRoad: null, yaw: rand(0, 6), dead: false, hp: 60, maxHp: 60, speed: rand(2.6, 3.1),
-      calm: true, ped: true, lane: rand(3, 4.2) * (Math.random() < 0.5 ? -1 : 1), callT: 0, key: 'ped-' + (this.pedN = (this.pedN || 0) + 1) };
+      calm: true, ped: true, saw: false, lane: rand(3, 4.2) * (Math.random() < 0.5 ? -1 : 1), callT: 0, key: 'ped-' + (this.pedN = (this.pedN || 0) + 1) };
     this.pedGoal(npc, pick(road.links));
     pos.copy(npc.goal).lerp(new THREE.Vector3(road.x, 0, road.z), 0.9); this.collideFoot(pos);
     this.group.add(actor.root); actor.root.position.copy(pos);
@@ -557,7 +568,8 @@ export class Drive {
   // ---- police on foot: when Krampus is out of the van, cruisers that reach him stop and the officers get out -----
   async deployOfficers(cop) {
     cop.out = true; cop.crew = [];
-    const n = cop.wave >= 2 ? 2 : 1 + (Math.random() < 0.5 ? 1 : 0);
+    const P = this.cop, swat = P.footSwat;
+    const n = cop.wave >= 2 || swat ? 2 : 1 + (Math.random() < 0.5 ? 1 : 0);
     const car = cop.car, f = car.fwd(), side = new THREE.Vector3(f.z, 0, -f.x);
     for (let i = 0; i < n; i++) {
       const p = randomPerson('police');
@@ -565,12 +577,14 @@ export class Drive {
       await actor.setWeapon(PISTOL);
       if (this.game.mode !== this || this.done || !this.cops.includes(cop)) { actor.dispose(); continue; }
       const pos = car.pos.clone().addScaledVector(side, i ? -1.9 : 1.9); this.collideFoot(pos);
-      const npc = { p, actor, height: 1.8, pos, goal: pos.clone(), yaw: car.heading, dead: false, hp: 170, maxHp: 170, speed: 3.4, cop: true, cruiser: cop,
+      if (swat) p.first = 'SWAT';
+      const hp = Math.round(170 * P.hp * (swat ? 1.3 : 1));
+      const npc = { p, actor, height: 1.8, pos, goal: pos.clone(), yaw: car.heading, dead: false, hp, maxHp: hp, speed: 3.4 + P.s * 0.1, cop: true, cruiser: cop, swat,
         attackT: rand(0.6, 1.2), punchT: 0, key: 'cop-' + (this.pedN = (this.pedN || 0) + 1) };
       this.group.add(actor.root); actor.root.position.copy(pos);
       this.outside.push(npc); cop.crew.push(npc);
     }
-    if (cop.crew.length) { audio.play('Car_Door_Open', { vol: 0.6 }); log(pick(['"POLICE! DROP THE WEAPON!"', '"On the ground! NOW!"', '"Suspect on foot! Get out, get out!"']), 'blue'); }
+    if (cop.crew.length) { audio.play('Car_Door_Open', { vol: 0.6 }); log(swat ? pick(['SWAT pours out of the cruiser. "TANGO ON FOOT! LIGHT HIM UP!"', '"SWAT! Weapons free!"']) : pick(['"POLICE! DROP THE WEAPON!"', '"On the ground! NOW!"', '"Suspect on foot! Get out, get out!"']), 'blue'); }
   }
   updateOfficer(npc, dt) {
     const f = this.foot, cop = npc.cruiser;
@@ -595,17 +609,18 @@ export class Drive {
       npc.actor.root.position.copy(npc.pos); npc.actor.root.rotation.y = npc.yaw;
       npc.attackT -= dt;
       if (npc.attackT <= 0) {
-        npc.attackT = rand(1.1, 1.7);
+        const P = this.cop;
+        npc.attackT = rand(1.1, 1.7) * P.fireRate * (npc.swat ? 0.7 : 1);
         audio.play('shot_muffled', { vol: 0.9, rate: rand(0.9, 1.1) });
         this.muzzle.position.copy(npc.actor.weaponTip()); this.muzzle.intensity = 25;
-        if (Math.random() < 0.6 - d * 0.025) this.hurtFoot(16, npc.pos); else audio.play('metal_clang', { vol: 0.2, rate: 1.6 });
+        if (Math.random() < 0.6 - d * 0.025 + P.aim * 1.5 + (npc.swat ? 0.08 : 0)) this.hurtFoot(16 * P.gunDmg * (npc.swat ? 1.25 : 1), npc.pos); else audio.play('metal_clang', { vol: 0.2, rate: 1.6 });
       }
       npc.actor.animate(dt, 'aim', { recoil: Math.max(0, npc.attackT - 1.0) * 3 });
     } else {
       // too close for the gun: a baton to the head
       npc.yaw = angleLerp(npc.yaw, face, 1 - Math.exp(-dt * 10));
       npc.actor.root.position.copy(npc.pos); npc.actor.root.rotation.y = npc.yaw;
-      if (npc.punchT <= 0) { npc.punchT = 0.9; this.hurtFoot(10, npc.pos); audio.play('clothing_thud', { vol: 0.6 }); }
+      if (npc.punchT <= 0) { npc.punchT = 0.9; this.hurtFoot(10 * this.cop.gunDmg, npc.pos); audio.play('clothing_thud', { vol: 0.6 }); }
       npc.actor.animate(dt, 'punch', { k: 1 - npc.punchT / 0.9 });
     }
   }
@@ -652,9 +667,11 @@ export class Drive {
     const m = npc.mission ? this.game.mission(npc.mission) : null, household = m && !npc.cop && !npc.p.isTarget;
     if (m) { const e = m.escaped.indexOf(name); if (e >= 0) m.escaped.splice(e, 1); }
     const pay = npc.cop ? 35 : household ? Math.round(m.bounty * 0.3) : 0;
-    job.kills.push({ name: npc.cop ? 'Officer ' + npc.p.last : name, target: !!npc.p.isTarget, cop: !!npc.cop, pay, mission: m?.id });
+    // run down by the van: nobody can say who was driving, so it never counts toward the wanted level
+    npc.rec = { name: npc.cop ? 'Officer ' + npc.p.last : name, target: !!npc.p.isTarget, cop: !!npc.cop, pay, mission: m?.id, van: !weapon };
+    job.kills.push(npc.rec);
     if (household) { m.household.push(pay); log(`${name} won't be telling anyone. +${pay}`, 'gold'); }
-    this.lastKill = { pos: npc.pos.clone(), t: performance.now() };
+    this.lastKill = { pos: npc.pos.clone(), t: performance.now(), van: !weapon };
     if (npc.cop) {
       log(`Pig in a blanket. +${pay}`, 'gold');
       if (npc.cruiser) npc.cruiser.crew = npc.cruiser.crew.filter(c => c !== npc);
@@ -677,6 +694,7 @@ export class Drive {
         npc.ragdoll.impulse(npc.actor.boneWorld('Spine2'), d, speed);
       }
     } catch (e) { console.warn('ragdoll', e); npc.ragdoll = null; }
+    if (weapon?.vsplit) try { this.splitOutside(npc, dir); } catch (e) { console.warn('split', e); }
     // the blood runs out into the snow under the body
     setTimeout(() => {
       if (this.game.mode !== this || this.game.job !== job || !this.outside.includes(npc)) return;
@@ -706,12 +724,61 @@ export class Drive {
     }
     const gore = w.gore || 1;
     G.blood.burst(chest, 110 * gore, 3 + gore * 0.5, d, fy);
+    if (w.vsplit) return;   // the chainsaw takes them apart down the middle instead (splitOutside, once they're limp)
     if (gore >= 1.2 || w.gun) G.splash(chest, d, 0.4 * gore);
     if (w.gun) G.gibBurst(chest, d, 10, 4.2);
     if (w.decap && Math.random() < w.decap + 0.15) this.severOutside(npc, 'Head', d, 2.4);
     else if (w.headpop && Math.random() < w.headpop + 0.1) this.headpopOutside(npc, d);
     else if ((w.limb || w.kind === 'chop') && Math.random() < (w.limb || 0.25)) { const l = pick(limbs()); if (l) this.severOutside(npc, l, d, 2.4); }
     if (w.guts && Math.random() < w.guts + 0.1) this.spillGutsOutside(npc, d);
+  }
+  // The chainsaw outside: the body keeps its left half, a second copy falls away as the right one.
+  splitOutside(npc, dir) {
+    const a = npc.actor, G = this.gore, job = this.game.job, side = sideAxis(a), chest = a.boneWorld('Spine1'), fy = this.surface(chest.x, chest.z);
+    const d = dir && Math.hypot(dir.x, dir.z) > 1e-4 ? new THREE.Vector3(dir.x, 0, dir.z).normalize() : side.clone();
+    npc.split = true;
+    keepHalf(a, 1);
+    npc.ragdoll?.push(side.clone().setY(0.2).normalize(), 2.6);
+    for (const b of ['Head', 'Neck', 'Spine2', 'Spine1', 'Spine', 'Hips']) {
+      const p = a.boneWorld(b);
+      G.blood.burst(p, 60, 3.4, side, fy); G.blood.burst(p, 60, 3.4, side.clone().negate(), fy);
+    }
+    G.blood.spray(() => a.boneWorld('Spine1'), 3.2, 120, fy, () => new THREE.Vector3(rand(-1, 1), 1.3, rand(-1, 1)), 3.2);
+    G.guts.spawn(chest.clone(), side.clone().negate().setY(0.15), () => a.boneWorld('Spine'));
+    G.gibBurst(chest, d, 16, 3.4, ['organ', 'organ', 'meat', 'meat', 'bone', 'brain']);
+    G.splash(chest, side, 1.5); G.splash(chest, side.clone().negate(), 1.5);
+    audio.play('crunch_splat', { vol: 1, rate: 0.6 }); audio.play('squelching_4', { vol: 1, rate: 0.55 });
+    bloodFlash(0.6);
+    otherHalf(a, npc.lost || []).then(b => {
+      if (this.game.mode !== this || this.game.job !== job || !this.outside.includes(npc)) { b.dispose(); return; }
+      this.group.add(b.root);
+      const half = { p: npc.p, actor: b, height: npc.height, pos: npc.pos.clone(), yaw: npc.yaw, dead: true, deadT: 0, faceDown: false, half: true, owner: npc,
+        mission: npc.mission, cop: npc.cop, hp: 0, maxHp: 1, key: npc.key + '-half' };
+      try { half.ragdoll = new Ragdoll(b, { floorY: fy }); half.ragdoll.push(side.clone().negate().setY(0.2).normalize(), 2.6); } catch (e) { half.ragdoll = null; }
+      npc.half = half; this.outside.push(half);
+    }).catch(e => console.warn('other half', e));
+  }
+  // ---- the sack, outside: walk to a body and pack it away
+  bodyPos(n) { return n.ragdoll ? n.ragdoll.hips : n.pos; }
+  canPack() {
+    const f = this.foot;
+    return !!f && !f.dead && !this.done && this.outside.some(n => n.dead && this.bodyPos(n).distanceTo(f.pos) < 9);
+  }
+  startPack() {
+    const f = this.foot; if (!f || f.dead || this.done) return;
+    let best = null, bd = 9;
+    for (const n of this.outside) { if (!n.dead) continue; const d = this.bodyPos(n).distanceTo(f.pos); if (d < bd) { bd = d; best = n; } }
+    if (!best) { log('No body close enough to pack.', 'grey'); return; }
+    if (sackRoom() <= 0) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    f.target = null; f.swing = null; f.pack = best; f.goal = this.bodyPos(best).clone();
+  }
+  packOutside(n) {
+    const owner = n.owner || n, job = this.game.job;
+    if (!pack(job, owner.rec, owner.rec?.name || fullName(owner.p), owner.cop)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    for (const x of [owner, owner.half]) if (x && this.outside.includes(x)) this.removeNpc(x);
+    owner.packed = true;
+    audio.play('clothing_thud', { vol: 0.8, rate: 0.7 }); audio.play('squelching_2', { vol: 0.5, rate: 0.6 });
+    log(`${owner.rec?.van ? 'You scrape what the van left' : `You stuff ${owner.p.first}`} into the sack. (${sackSize() - sackRoom()}/${sackSize()})`, 'red');
   }
   severOutside(npc, bone, dir, power) {
     if (npc.lost?.includes(bone)) return;
@@ -801,10 +868,11 @@ export class Drive {
   }
   // ---- police cruisers ---------------------------------------------------------------
   async copsWave(first = false) {
-    const wave = this.copWave++, rep = this.rep || 0, job = this.game.job;
-    this.copWaveT = Math.max(16, 30 - wave * 3);
-    const want = first ? 1 + (job.escaped.length > 1 ? 1 : 0) + (rep > 0.6 ? 1 : 0) : 1 + (wave >= 3 ? 1 : 0);
-    const cap = Math.min(5, 3 + Math.round(rep * 2)) + this.cops.length - this.activeCops().length;
+    // the wanted level (P): more cruisers, sooner, turning up closer, faster and armour-plated
+    const wave = this.copWave++, rep = this.rep || 0, job = this.game.job, P = this.cop;
+    this.copWaveT = Math.max(10, Math.round((30 - wave * 3) * P.waveGap));
+    const want = (first ? 1 + (job.escaped.length > 1 ? 1 : 0) + (rep > 0.6 ? 1 : 0) : 1 + (wave >= 3 ? 1 : 0)) + (first ? P.extra : P.s >= 4 ? 1 : 0);
+    const cap = Math.min(5 + P.extra, 3 + Math.round(rep * 2) + P.extra) + this.cops.length - this.activeCops().length;
     const me = this.foot ? this.foot.pos : this.car.pos;
     let added = 0;
     for (let i = 0; i < want && this.cops.length < cap; i++) {
@@ -812,16 +880,28 @@ export class Drive {
       if (this.game.mode !== this || this.done) return;
       // cruisers come in from a distance, the first one preferably from behind you
       const f = this.car.fwd(), taken = this.cops.map(c => c.car.pos);
-      const far = this.roadGrid.all.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 140 && d < 260 && taken.every(t => Math.hypot(t.x - b.x, t.z - b.z) > 40); });
+      const far = this.roadGrid.all.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 140 - P.near && d < 260 - P.near * 1.6 && taken.every(t => Math.hypot(t.x - b.x, t.z - b.z) > 40); });
       const behind = far.filter(b => (b.x - me.x) * f.x + (b.z - me.z) * f.z < 0);
       const spot = first && i === 0 && behind.length ? pick(behind) : far.length ? pick(far) : pick(this.roadGrid.all);
       car.pos.set(spot.x, this.surface(spot.x, spot.z), spot.z);
       car.heading = Math.atan2(me.x - spot.x, me.z - spot.z);
+      if (P.plating) this.plate(car, P.plating);
       car.sync(); this.group.add(car.obj);
       this.cops.push({ car, wave, path: [], repathT: 0, stuckT: 0, revT: 0, light: this.sirens[this.cops.length] });
       added++;
     }
     if (!first && added) { log(wave >= 2 ? 'More cruisers on the radio. They are boxing you in.' : 'Another cruiser joins the chase.', 'blue'); audio.play('synth_warning', { vol: 0.4 }); }
+  }
+  // armour plates bolted onto a cruiser: a plough on the front, then the sides, then a cage over the windows.
+  // Plated cruisers are heavier: they shove the van around and hardly budge when it hits them.
+  plate(car, level) {
+    const box = new THREE.Box3().setFromObject(car.obj), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const mat = Drive.plateMat ||= psxify(new THREE.MeshLambertMaterial({ color: 0x3c4046 }));
+    const add = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); car.obj.add(m); };
+    add(size.x * 1.08, size.y * 0.34, 0.12, c.x, box.min.y + size.y * 0.24, box.max.z + 0.05);
+    if (level >= 2) for (const s of [-1, 1]) add(0.08, size.y * 0.3, size.z * 0.62, c.x + s * (size.x / 2 + 0.03), box.min.y + size.y * 0.36, c.z);
+    if (level >= 3) for (let i = -2; i <= 2; i++) add(0.05, 0.05, size.z * 0.42, c.x + i * size.x * 0.18, box.max.y + 0.02, c.z - size.z * 0.05);
+    car.mass = 1 + level * 0.45;
   }
   activeCops() { return this.cops.filter(c => !c.abandoned); }
   // how close the police are: cruisers still in the hunt, and officers on foot
@@ -866,9 +946,11 @@ export class Drive {
         continue;
       }
       let aim;
-      if (dist < 38) aim = me.clone().addScaledVector(meVel, Math.min(0.9, dist / 22));
+      // a better-trained force aims further ahead of the van and re-plans its route more often
+      const P = this.cop;
+      if (dist < 38) aim = me.clone().addScaledVector(meVel, Math.min(0.9 * P.lead, dist / 22 * P.lead));
       else {
-        if ((cop.repathT -= dt) <= 0) { cop.repathT = 0.7 + i * 0.1; cop.path = this.roadPath(p.pos, me); }
+        if ((cop.repathT -= dt) <= 0) { cop.repathT = (0.7 + i * 0.1) / P.lead; cop.path = this.roadPath(p.pos, me); }
         while (cop.path.length > 1 && Math.hypot(cop.path[0].x - p.pos.x, cop.path[0].z - p.pos.z) < 9) cop.path.shift();
         const n = cop.path[1] && Math.hypot(cop.path[0].x - p.pos.x, cop.path[0].z - p.pos.z) < 14 ? cop.path[1] : cop.path[0];
         aim = n ? new THREE.Vector3(n.x, 0, n.z) : me;
@@ -880,7 +962,7 @@ export class Drive {
       if (cop.revT > 0) { cop.revT -= dt; thr = -1; st = -Math.sign(d || 1); }
       else if (Math.abs(p.speed) < 1.5) { if ((cop.stuckT += dt) > 1.1) { cop.stuckT = 0; cop.revT = 0.9; } }
       else cop.stuckT = 0;
-      const max = base * Math.min(1.1, 0.9 + 0.05 * cop.wave + 0.08 * (this.rep || 0));
+      const max = base * (Math.min(1.1, 0.9 + 0.05 * cop.wave + 0.08 * (this.rep || 0)) + P.carSpeed);
       this.physics(p, dt, thr, st, false, max);
       if (cop.light) { cop.light.position.set(p.pos.x, p.pos.y + 2.2, p.pos.z); cop.light.intensity = 40; cop.light.color.setHex((Math.floor(performance.now() / 180) + i) % 2 ? 0xff0000 : 0x0030ff); }
     }
@@ -899,26 +981,27 @@ export class Drive {
         if (d < 2 * CAR_R && (!best || d < best.d)) best = { d, nx: (ax - bx) / (d || 1), nz: (az - bz) / (d || 1), oa, ob };
       }
       if (!best) continue;
-      const pen = 2 * CAR_R - best.d;
-      A.pos.x += best.nx * pen / 2; A.pos.z += best.nz * pen / 2; B.pos.x -= best.nx * pen / 2; B.pos.z -= best.nz * pen / 2;
+      // heavier (plated) cars move less in a shove
+      const pen = 2 * CAR_R - best.d, wa = 1 / A.mass, wb = 1 / B.mass, ws = wa + wb;
+      A.pos.x += best.nx * pen * wa / ws; A.pos.z += best.nz * pen * wa / ws; B.pos.x -= best.nx * pen * wb / ws; B.pos.z -= best.nz * pen * wb / ws;
       const vax = fa.x * A.speed, vaz = fa.z * A.speed, vbx = fb.x * B.speed, vbz = fb.z * B.speed;
       const rel = (vax - vbx) * best.nx + (vaz - vbz) * best.nz;
       if (rel >= 0) continue;
-      const jimp = -1.3 * rel / 2;
-      const nax = vax + best.nx * jimp, naz = vaz + best.nz * jimp, nbx = vbx - best.nx * jimp, nbz = vbz - best.nz * jimp;
+      const J = -1.3 * rel / ws;
+      const nax = vax + best.nx * J * wa, naz = vaz + best.nz * J * wa, nbx = vbx - best.nx * J * wb, nbz = vbz - best.nz * J * wb;
       A.speed = nax * fa.x + naz * fa.z; B.speed = nbx * fb.x + nbz * fb.z;
       // the hit spins whichever end got struck
-      A.spin += clamp((best.oa * fa.z * best.nx - best.oa * fa.x * best.nz) * jimp * 0.05, -1.2, 1.2);
-      B.spin -= clamp((best.ob * fb.z * best.nx - best.ob * fb.x * best.nz) * jimp * 0.05, -1.2, 1.2);
+      A.spin += clamp((best.oa * fa.z * best.nx - best.oa * fa.x * best.nz) * J * wa * 0.05, -1.2, 1.2);
+      B.spin -= clamp((best.ob * fb.z * best.nx - best.ob * fb.x * best.nz) * J * wb * 0.05, -1.2, 1.2);
       const impact = -rel;
       if (impact > 2.5) {
         audio.play('harsh_thud', { vol: Math.min(1, impact / 18) }); audio.play('metal_clang', { vol: Math.min(0.8, impact / 22), rate: rand(0.7, 0.9) });
-        if (A === this.car || B === this.car) this.damageCar((impact - 3) * 1.4, impact > 12 ? 'A cruiser slams into the van.' : '');
+        if (A === this.car || B === this.car) this.damageCar((impact - 3) * 1.4 * this.cop.ram, impact > 12 ? (this.cop.plating ? 'An armoured cruiser slams into the van.' : 'A cruiser slams into the van.') : '');
       }
     }
   }
   carHelp() { setHud('hud-help', 'W/S  ACCELERATE / BRAKE\nA/D  STEER\nSPACE  HANDBRAKE\nH  HORN\nE  GET OUT'); }
-  footHelp() { setHud('hud-help', 'CLICK  WALK / ATTACK\nSHIFT / DOUBLE-CLICK  RUN\nRIGHT-CLICK  STOP\nQ / R  ROTATE VIEW\nE  GET IN THE VAN'); }
+  footHelp() { setHud('hud-help', 'CLICK  WALK / ATTACK\nSHIFT / DOUBLE-CLICK  RUN\nRIGHT-CLICK  STOP\nQ / R  ROTATE VIEW\nG  BODY INTO THE SACK\nE  GET IN THE VAN'); }
   // ---- on foot (point and click) ------------------------------------------------
   async getOut() {
     this.busy = true;
@@ -949,7 +1032,7 @@ export class Drive {
   nearHouse() { const p = this.foot ? this.foot.pos : this.car.pos; return Math.hypot(p.x - this.house.x, p.z - this.house.z) < this.houseR; }
   nearVan() { return this.foot && Math.hypot(this.foot.pos.x - this.car.pos.x, this.foot.pos.z - this.car.pos.z) < 3.8; }
   canEnterHouse() { return this.free ? this.canEnterFree() : this.dir === 'to' && this.nearHouse() && this.parked(); }
-  stop() { if (this.foot) { this.foot.goal = null; this.foot.target = null; } }
+  stop() { if (this.foot) { this.foot.goal = null; this.foot.target = null; this.foot.pack = null; } }
   surfaceAt(x, z) { return this.surface(x, z); }
   groundAt(e) {
     const n = new THREE.Vector2(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -967,7 +1050,7 @@ export class Drive {
     const f = this.foot; if (!f || f.dead || this.choosing || this.done) return;
     if (e.button === 2) { this.stop(); return; }
     const p = this.groundAt(e); if (!p) return;
-    f.target = null;
+    f.target = null; f.pack = null;
     let nearest = Infinity;
     for (const npc of this.outside) {
       if (npc.dead) continue;
@@ -1013,6 +1096,13 @@ export class Drive {
     let moving = false;
     const w = f.weapon;
     if (f.target?.dead) { f.target = null; f.goal = null; }
+    // walking over to a body to bag it
+    if (f.pack) {
+      const n = f.pack, p = this.bodyPos(n);
+      if (!this.outside.includes(n)) f.pack = null;
+      else if (Math.hypot(p.x - f.pos.x, p.z - f.pos.z) < 1.7) { f.pack = null; f.goal = null; this.packOutside(n); }
+      else if (!f.goal) f.goal = p.clone();
+    }
     if (f.target && !f.swing) {
       const d = f.pos.distanceTo(f.target.pos);
       if (d <= (w.gun ? w.reach - 0.5 : Math.max(0.45, w.reach - 0.8))) {
@@ -1106,6 +1196,7 @@ export class Drive {
       } else if (this.nearVan()) this.getIn();
     }
     if (e.code === 'KeyF' && this.foot && this.canEnterHouse()) { this.stop(); if (this.free) this.startFreeHouse(); else this.chooseEntry(); }
+    if (e.code === 'KeyG' && this.foot) this.startPack();
   }
   chooseEntry() {
     this.choosing = true;

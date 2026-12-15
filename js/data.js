@@ -131,7 +131,11 @@ export const WEAPONS = [
     arc: 1.9, knock: 1.2, decap: 0.6, bisect: 0.5, limb: 0.4, guts: 0.5, gore: 2, stagger: 1.0, noise: 8,
     trait: 'CLEAVER · Huge arc cleaves through everyone in front. Cuts people clean in half.',
     desc: 'The last thing the naughtiest ever see.',
-    kills: ['The greatsword goes through {n} like they were never there.', '{n} is cut in two. Both halves are still screaming.', 'One swing. Two pieces of {n}.'] },
+    kills: ['The greatsword goes through {n} like they were never there.', '{n} is cut in two. Both halves are still screaming.', 'One swing. Two pieces of {n}.'] },  { id: 'chainsaw', name: 'Chainsaw', build: 'chainsaw', price: 24000, dmg: 160, rate: 0.95, reach: 1.7, len: 1.1, grip: 0.08, kind: 'saw', anim: 'saw',
+    multi: 5, vsplit: true, limb: 0.45, guts: 0.6, bleed: 5, gore: 3, stagger: 0.7, noise: 30,
+    trait: 'RIPSAW · Chews through anyone in reach. Every kill splits them top to bottom into two halves. Loud: the whole house hears it.',
+    desc: 'The engine never stops. Neither do you.',
+    kills: ['The chain bites into {n}\'s skull and doesn\'t stop until it reaches the floor.', 'You run the saw straight down {n}. The halves fall away from each other.', '{n} comes apart down the middle, left and right.', 'The engine screams. {n} screams louder, then in two places at once.'] },
 ];
 
 export const TOOLS = [
@@ -139,7 +143,7 @@ export const TOOLS = [
   { id: 'cutter', name: 'Wire Cutters', price: 700, desc: 'Cut the phone line on entry. Victims can\'t call the police (escapees still can).' },
   { id: 'chains', name: 'Snow Chains', price: 600, desc: 'Your van drives 30% faster.' },
   { id: 'plating', name: 'Plow Plating', price: 1400, desc: 'Steel plates bolted to the van. Crashes and police rams do half the damage, so it takes twice as long to wreck.' },
-  { id: 'sack', name: 'Bigger Sack', price: 1800, desc: '+25% bounty from every job.' },
+  { id: 'sack', name: 'Bigger Sack', price: 1800, desc: '+25% bounty from every job, and room for 6 bodies instead of 3. Bodies in the sack are burned at the lair, where the police never find them.' },
 ];
 
 // Krampus' four upgrade paths. Each has 5 levels; every level costs more than the last.

@@ -18,6 +18,11 @@ const DEFAULT = () => ({
   crossed: [],      // names crossed off forever
   list: null,       // current naughty list
   listNo: 1,
+  heat: 0,          // the wanted level (see wanted.js): what the police know, kept for the whole save
+  sack: [],         // bodies packed in the sack and not yet burned at the lair
+  burned: 0,
+  bodiesFound: 0,
+  arrests: 0,
 });
 export const save = {
   data: DEFAULT(),

@@ -4,6 +4,7 @@ import { loadGLB, loadTexture, pick, rand, cloneScene } from './assets.js';
 import { Actor } from './actor.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
+import { stars, starText, toNext, describe, burn, sackSize } from './wanted.js';
 import { WEAPONS, TOOLS, SKINS, CARS, TIERS, UPGRADES, UPGRADE_COST, MAX_LEVEL, perks, weaponDamage } from './data.js';
 import { makeList, portrait, fullName } from './list.js';
 import { screen, hud, esc, log } from './ui.js';
@@ -100,6 +101,10 @@ export class Hub {
             <div>Jobs done: ${d.jobs}</div>
             <div>Weapon: ${esc(WEAPONS.find(w => w.id === d.weapon).name)} (${this.power()} dmg)</div>
             <div class="lv-row">${UPGRADES.map(u => `<span title="${esc(u.name)}">${u.name.slice(0, 3).toUpperCase()} ${lv[u.id]}</span>`).join(' · ')}</div>
+            <div class="wanted">WANTED <span class="stars">${starText()}</span>
+              <div class="heat"><div style="width:${Math.round(toNext() * 100)}%"></div></div>
+              <div class="what">${esc(describe())}</div></div>
+            ${(d.sack || []).length ? `<div class="sack">The sack: ${d.sack.length}/${sackSize()} ${d.sack.length === 1 ? 'body' : 'bodies'}<button class="btn" id="burn">BURN THEM</button></div>` : ''}
           </div>
           <div>
             <div class="hub-tabs">${tabs.map(([k, n]) => `<button class="btn ${this.tab === k ? 'sel' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
@@ -108,6 +113,8 @@ export class Hub {
         </div>
         <div class="hub-right panel" id="hub-right"></div>
       </div>`);
+    const burnBtn = el.querySelector('#burn');
+    if (burnBtn) burnBtn.onclick = () => this.burnSack();
     el.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { audio.play('page_turn', { vol: 0.6 }); this.tab = b.dataset.tab; this.render(); });
     const R = el.querySelector('#hub-right');
     if (this.tab === 'list') this.renderList(R);
@@ -119,10 +126,23 @@ export class Hub {
     if (this.tab === 'touch') this.game.touch.renderSettings(R);
     if (this.tab === 'hands') this.renderHands(R);
   }
+  // The furnace under the lair: what goes in the sack and gets burned is never found by the police.
+  burnSack() {
+    const names = (save.data.sack || []).map(s => s.name);
+    const n = burn(); if (!n) return;
+    audio.play('light_match', { vol: 0.9 }); audio.play('growl', { vol: 0.4, rate: 0.7 });
+    setTimeout(() => audio.play('eerie', { vol: 0.3, dur: 2.5 }), 500);
+    this.render();
+    const el = screen(`<div class="center-panel panel"><h1>THE FURNACE</h1>
+      <div class="flavor">You tip the sack into the fire. ${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. The chimney smokes all night. There is nothing left for the police to find.</div>
+      <div class="row total"><span>Burned</span><span>${n}</span></div>
+      <div class="btns"><button class="btn big" id="cont">BACK TO THE LAIR</button></div></div>`);
+    el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.render(); };
+  }
   async renderList(R) {
     const d = save.data;
     R.innerHTML = `<h2>THE NAUGHTY LIST</h2><div class="sub">Checked twice. Every name has to go.</div>
-      <div class="freeroam"><button class="btn big" id="freeroam">FREE ROAM</button><span>Drive anywhere in Frostmill County and break into any house. HUNT a name below, or open the list on the road (L), and their house is marked: cross them off for their bounty. At a target's house the whole household pays too, and so do mutilations, a kill nobody saw and the calling card; no one walks the streets while you hunt. Police pay anywhere. Get back to the county line to collect.</span></div>
+      <div class="freeroam"><button class="btn big" id="freeroam">FREE ROAM</button><span>Drive anywhere in Frostmill County and break into any house. HUNT a name below, or open the list on the road (L), and their house is marked: cross them off for their bounty. At a target's house the whole household pays too, and so do mutilations, a kill nobody saw and the calling card; no one walks the streets while you hunt. Police pay anywhere. Get back to the county line to collect. After every night the police go over what you left behind: bodies, witnesses, calls and arrests raise your WANTED level, and the police come harder. Press G next to a body to put it in the sack and burn it here; the van's victims never count.</span></div>
       <div class="list"><h3>~ LIST No. ${d.listNo - 1} ~</h3>${d.list.map((j, i) => this.entryHTML(j, i)).join('')}</div>
       <div style="display:flex;gap:8px;justify-content:space-between;align-items:center">
         <button class="btn" id="reroll">Check it twice (new list) · &#9670; 30</button>

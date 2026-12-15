@@ -133,6 +133,10 @@ export class TouchControls {
       setHud('touch-hint', view === 'foot' ? 'TAP TO WALK' :
         view === 'house' ? 'TAP TO MOVE / USE' : '');
     }
+    if (view === 'foot' || view === 'house') {
+      const can = !!mode.canPack?.();
+      for (const b of this.root.querySelectorAll(`[data-layout="${view}"] .touch-sack`)) b.toggleAttribute('hidden', !can);
+    }
     if (view === 'car') {
       setHud('touch-van', drive.dir === 'to' && drive.parked() ? 'START JOB' : drive.canEnterFree?.() ? 'BREAK IN' : drive.canGoHome?.() ? 'GO HOME' : 'GET OUT');
     } else if (view === 'foot') {

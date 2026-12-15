@@ -19,6 +19,7 @@
 <div id="hud" class="hidden">
   <div id="hud-top">
     <span id="hud-coal">0</span>
+    <span id="hud-wanted" title="Wanted level"></span>
     <span id="hud-objective"></span>
     <span id="hud-timer"></span>
     <button type="button" class="btn" id="list-btn" title="The naughty list (L)" hidden>LIST</button>
@@ -70,6 +71,7 @@
       <div class="touch-row">
         <button type="button" class="btn" id="touch-get-in" data-key="KeyE" hidden>GET IN</button>
         <button type="button" class="btn" id="touch-enter" data-key="KeyF" hidden>START JOB</button>
+        <button type="button" class="btn touch-sack" data-key="KeyG" hidden>SACK</button>
       </div>
       <div class="touch-row">
         <button type="button" class="btn" data-run aria-pressed="false">RUN</button>
@@ -94,6 +96,7 @@
         <button type="button" class="btn" data-stop>STOP</button>
       </div>
       <div class="touch-row">
+        <button type="button" class="btn touch-sack" data-key="KeyG" hidden>SACK</button>
         <button type="button" class="btn touch-leave" data-key="KeyX">LEAVE</button>
       </div>
     </div>

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { loadGLB } from './assets.js';
+import { buildChainsaw } from './chainsaw.js';
 
 const ORDER = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulder', 'LeftArm', 'LeftForeArm', 'LeftHand', 'RightShoulder', 'RightArm', 'RightForeArm', 'RightHand', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'RightUpLeg', 'RightLeg', 'RightFoot'];
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
@@ -317,8 +318,7 @@ export class Actor {
   async setWeapon(w) {
     this.dropWeapon();
     if (!w) return;
-    const g = await loadGLB(`assets/weapons/${w.file}.glb`);
-    const m = g.scene.clone(true);
+    const m = w.build === 'chainsaw' ? buildChainsaw() : (await loadGLB(`assets/weapons/${w.file}.glb`)).scene.clone(true);
     const box = new THREE.Box3().setFromObject(m);
     const size = box.getSize(new THREE.Vector3());
     const holder = new THREE.Group(), pivot = new THREE.Group();
@@ -386,6 +386,8 @@ export class Actor {
   dispose() {
     this.dropWeapon();
     if (this.phone) { this.phone.geometry.dispose(); this.phone.material.dispose(); }
+    for (const m of this.ownMats || []) m.dispose();
+    this.ownMats = null;
     this.root.removeFromParent();
     const skeletons = new Set();
     this.root.traverse(node => { if (node.isSkinnedMesh && node.skeleton) skeletons.add(node.skeleton); });

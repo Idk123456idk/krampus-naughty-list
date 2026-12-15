@@ -10,6 +10,7 @@ import { Hands } from './hands.js';
 import { TouchControls } from './touch.js';
 import { $, screen, fade, hud, esc, clearLog, showError, log, gfxNotice } from './ui.js';
 import { WEAPONS } from './data.js';
+import { investigate, starText, describe } from './wanted.js';
 import { fullName, makeFreeHouse, usePortraitRenderer, portrait } from './list.js';
 
 const RELOAD_ADVICE = `<p>Your coal, upgrades and list are saved.</p>
@@ -211,7 +212,8 @@ class Game {
   // anywhere. Police come when someone gets a call out.
   startFreeRoam(target = null) { return this.transition(() => this._startFreeRoam(target)); }
   async _startFreeRoam(target) {
-    this.job = { free: true, def: null, target, crossed: [], kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0, missions: {} };
+    this.job = { id: Date.now(), free: true, def: null, target, crossed: [], kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0, missions: {},
+      calls: 0, anonCalls: 0, cards: 0 };
     await fade(true);
     screen('');
     await this.setMode(this.drive, 'free');
@@ -313,6 +315,8 @@ class Game {
     d.coal += total; d.kills += j.kills.length; d.copKills = (d.copKills || 0) + cops.length;
     if (j.crossed.length) d.jobs += j.crossed.length;
     save.write();
+    // the police go over everything Krampus left behind tonight, whether or not they caught him
+    const report = investigate(j, { busted });
     if (total > 0) audio.play('coins_gather_medium');
     const title = busted ? 'BUSTED' : j.crossed.length ? 'CROSSED OFF' : 'THE NIGHT IS OVER';
     const flavor = busted ? 'They boxed in the van and dragged you out. Everything you earned tonight is evidence now.'
@@ -321,6 +325,7 @@ class Game {
     const el = screen(`<div class="center-panel panel"><h1>${title}</h1><div class="flavor">${esc(flavor)}</div>
       ${rows.map(([a, b]) => `<div class="row"><span>${esc(a)}</span><span class="${b < 0 ? 'neg' : ''}">${b >= 0 ? '+' : ''}${b}</span></div>`).join('')}
       <div class="row total"><span>TOTAL</span><span>&#9670; ${total >= 0 ? '+' : ''}${total}</span></div>
+      ${reportHTML(report)}
       <div class="btns"><button class="btn big" id="cont">BACK TO THE LAIR</button></div></div>`);
     await fade(false);
     el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.hub.render(); };
@@ -329,6 +334,8 @@ class Game {
   async killerDied() {
     const d = save.data, j = this.job; const loss = Math.round(d.coal * 0.25);
     d.coal -= loss; d.kills += j?.kills.length || 0;
+    // shot down by the police, they get the sack too; killed by something else in a house, they only find the bodies
+    const report = investigate(j, { downed: this.mode === this.drive || !!this.house.copsArrived });
     this.dropTarget();
     // names crossed off tonight stay crossed off; their bounties are lost with the body
     const dead = j?.crossed || [];
@@ -341,6 +348,7 @@ class Game {
     clearLog();
     const el = screen(`<div class="center-panel panel"><h1>YOU WERE PUT DOWN</h1><div class="flavor">Krampus doesn't stay dead. But it costs coal to crawl back out of the snow.${dead.length ? ` ${esc(dead.map(t => t.first).join(', '))} ${dead.length > 1 ? 'are' : 'is'} still crossed off, but nobody pays a dead Krampus.` : ''}</div>
       <div class="row total"><span>Lost</span><span class="neg">&#9670; -${loss}</span></div>
+      ${reportHTML(report)}
       <div class="btns"><button class="btn big" id="cont">RISE AGAIN</button></div></div>`);
     await fade(false);
     el.querySelector('#cont').onclick = () => { audio.play('growl', { vol: 0.6 }); this.hub.render(); };
@@ -362,6 +370,14 @@ class Game {
       if (msg !== this.lastFrameError) { this.lastFrameError = msg; console.error(e); showError(e); }
     }
   }
+}
+// What the police worked out after the night, and where that leaves the wanted level.
+function reportHTML(r) {
+  const up = r.to > r.from, down = r.to < r.from;
+  return `<div class="report"><h3>POLICE REPORT</h3>
+    ${r.rows.length ? r.rows.map(([a, h]) => `<div class="row"><span>${esc(a)}</span><span class="${h > 0 ? 'neg' : ''}">${h ? `${h > 0 ? '+' : ''}${h} heat` : '-'}</span></div>`).join('') : '<div class="row"><span>Nothing to go on.</span><span>-</span></div>'}
+    <div class="row total"><span>WANTED</span><span class="stars">${starText(r.to)}</span></div>
+    <div class="flavor">${up ? 'The heat is rising. ' : down ? 'They are losing interest. ' : ''}${esc(describe(r.to))}</div></div>`;
 }
 function pickFlavor(def) {
   const n = def.first;

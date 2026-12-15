@@ -207,10 +207,11 @@ class Game {
     try { await fn(); } finally { this.switching = false; }
   }
   // The night out: the whole county, any house. Hunting a name from the naughty list (picked at the lair or from
-  // the list on the road) pays its bounty; the only other pay is for police. Police come when someone gets a call out.
+  // the list on the road) pays its bounty, and the target's house pays as a job always did (see mission()); police pay
+  // anywhere. Police come when someone gets a call out.
   startFreeRoam(target = null) { return this.transition(() => this._startFreeRoam(target)); }
   async _startFreeRoam(target) {
-    this.job = { free: true, def: null, target, crossed: [], kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0 };
+    this.job = { free: true, def: null, target, crossed: [], kills: [], escaped: [], outside: [], visited: [], spotted: false, overkill: 0, card: false, heat: false, killedTarget: false, policeCalled: false, entry: null, houses: 0, missions: {} };
     await fade(true);
     screen('');
     await this.setMode(this.drive, 'free');
@@ -223,6 +224,15 @@ class Game {
     j.def = j.targetHere ? t : makeFreeHouse(index, this.world.houses, (tier) => this.hub.canHunt({ tier }));
     j.houseIndex = index; j.entry = null; j.exitEntry = null; j.jammed = false; j.lockNoise = false; j.outside = []; j.indoorCallT = 0;
     j.killedTarget = false;
+  }
+  // A target's house pays the way every job used to: the rest of the household, mutilations, a silent kill, the
+  // calling card (and escaped witnesses cost). One record per target; random houses pay for police only.
+  mission(id) {
+    const j = this.job; if (!j) return null;
+    j.missions ||= {};
+    if (id) return j.missions[id] || null;
+    if (!j.targetHere || !j.def) return null;
+    return j.missions[j.def.id] ||= { id: j.def.id, name: fullName(j.def), bounty: j.def.bounty, household: [], overkill: 0, seen: false, card: false, escaped: [], killed: false };
   }
   // a name picked from the list at the lair: the night starts with them as the target
   startJob(job) { return this.startFreeRoam(job); }
@@ -283,10 +293,19 @@ class Game {
     clearLog();
     const rows = [];
     let total = 0;
-    // names crossed off the list pay their bounty, and so does every dead police officer; nobody else pays
+    // names crossed off the list pay their bounty, their houses pay for the rest, every dead police officer pays
     for (const t of j.crossed) { rows.push([`${fullName(t)} crossed off`, t.bounty]); total += t.bounty; }
-    const others = j.kills.filter(k => !k.cop && !k.target), cops = j.kills.filter(k => k.cop);
-    if (others.length) rows.push([`Bodies left behind (${others.length}) - nobody pays for these`, 0]);
+    const add = (label, v) => { rows.push([label, v]); total += v; };
+    for (const m of Object.values(j.missions || {})) {
+      const first = m.name.split(' ')[0];
+      if (m.household.length) add(`${first}'s naughty household (${m.household.length})`, m.household.reduce((s, v) => s + v, 0));
+      if (m.killed && !m.seen) add(`Silent Night - ${first} never saw you coming`, Math.round(m.bounty * 0.4));
+      if (m.overkill) add(`Overkill at ${first}'s (${m.overkill} mutilations)`, Math.min(30, m.overkill * 2));
+      if (m.card) add(`Calling card at ${first}'s (coal in the stocking)`, 15);
+      if (m.escaped.length) add(`Witnesses escaped ${first}'s house (${m.escaped.length})`, -m.escaped.length * 20);
+    }
+    const others = j.kills.filter(k => !k.cop && !k.target && !k.mission), cops = j.kills.filter(k => k.cop);
+    if (others.length) rows.push([`Bodies away from a target's house (${others.length}) - nobody pays for these`, 0]);
     if (cops.length) { rows.push([`Pigs in blankets (${cops.length} police)`, cops.length * 35]); total += cops.length * 35; }
     if (save.has('sack') && total > 0) { const v = Math.round(total * 0.25); rows.push(['Bigger Sack', v]); total += v; }
     if (busted) { rows.length = 0; const loss = Math.round(d.coal * 0.2); rows.push(['BUSTED - every bounty tonight is seized', 0], ['Bail', -loss]); total = -loss; }

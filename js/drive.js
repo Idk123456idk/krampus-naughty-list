@@ -525,6 +525,12 @@ export class Drive {
       if (npc.p.isTarget && !npc.dead) this.targetGotAway(npc.p);
       this.removeNpc(npc);
     }
+    // No walkers while hunting a name from the list: the ones out of sight go home, and no more come out.
+    const t = this.game.job.target;
+    if (t && !t.done) {
+      for (const npc of [...this.outside]) if (npc.ped && npc.calm && !npc.dead && Math.hypot(npc.pos.x - me.x, npc.pos.z - me.z) > 35) this.removeNpc(npc);
+      return;
+    }
     if (this.pedSpawning || this.outside.filter(n => n.ped && !n.dead).length >= 6) return;
     const spots = this.pedRoads.filter(b => { const d = Math.hypot(b.x - me.x, b.z - me.z); return d > 40 && d < 110 && b.links.length; });
     if (!spots.length) return;
@@ -642,9 +648,12 @@ export class Drive {
     const job = this.game.job, name = fullName(npc.p);
     const index = job.escaped.indexOf(name);
     if (index >= 0) job.escaped.splice(index, 1);
-    // free roam pays for police only; on a list job the household counts as usual
-    const pay = npc.cop ? 35 : job.free ? 0 : Math.round((job.def?.bounty || 30) * 0.3);
-    job.kills.push({ name: npc.cop ? 'Officer ' + npc.p.last : name, target: !!npc.p.isTarget, cop: !!npc.cop, pay });
+    // police always pay; someone who ran out of a target's house pays as the household does inside
+    const m = npc.mission ? this.game.mission(npc.mission) : null, household = m && !npc.cop && !npc.p.isTarget;
+    if (m) { const e = m.escaped.indexOf(name); if (e >= 0) m.escaped.splice(e, 1); }
+    const pay = npc.cop ? 35 : household ? Math.round(m.bounty * 0.3) : 0;
+    job.kills.push({ name: npc.cop ? 'Officer ' + npc.p.last : name, target: !!npc.p.isTarget, cop: !!npc.cop, pay, mission: m?.id });
+    if (household) { m.household.push(pay); log(`${name} won't be telling anyone. +${pay}`, 'gold'); }
     this.lastKill = { pos: npc.pos.clone(), t: performance.now() };
     if (npc.cop) {
       log(`Pig in a blanket. +${pay}`, 'gold');
@@ -654,7 +663,7 @@ export class Drive {
       if (job.free) this.game.crossOff((save.data.list || []).find(e => e.id === npc.p.id));
       log(`${name} - CROSSED OFF THE LIST.${job.free ? ` +${npc.p.bounty} at the end of the night` : ''}`, 'gold');
       audio.play('pencil_scribble', { vol: 0.8 });
-    } else if (!npc.ped) log(`${name} won't be telling anyone.`, 'red');
+    } else if (!npc.ped && !household) log(`${name} won't be telling anyone.`, 'red');
     audio.play(speed > 8 ? 'crunch_splat' : 'crunch_splat_2', { vol: 0.8 });
     this.outsideLabels.remove(npc.key);
     try { this.killGore(npc, dir, speed, weapon); } catch (e) { console.warn('gore', e); }
@@ -747,6 +756,9 @@ export class Drive {
   crushBody(npc, dir, speed) {
     const a = npc.actor, hips = a.boneWorld('Hips'), fy = this.surface(hips.x, hips.z);
     npc.crushAt = performance.now() + 600; npc.crushed = (npc.crushed || 0) + 1;
+    // running over the body of someone from a target's house counts as a mutilation, like hacking at one inside
+    const m = npc.mission ? this.game.mission(npc.mission) : null;
+    if (m && npc.crushed <= 5 && m.overkill < 15) m.overkill++;
     audio.play(pick(['crunch_splat', 'crunch_splat_2', 'bone_snap']), { vol: Math.min(1, 0.4 + speed / 20), rate: rand(0.8, 1.1) });
     this.gore.blood.burst(hips, Math.min(160, 30 + speed * 8), 1.5 + speed * 0.1, dir.clone().setY(0.3), fy);
     this.gore.gibBurst(hips, dir, Math.round(1 + speed * 0.3), 1.5 + speed * 0.1, ['meat', 'meat', 'organ', 'bone']);

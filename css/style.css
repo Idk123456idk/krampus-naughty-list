@@ -47,6 +47,10 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-f
 .hub-stats .wanted .heat div { height: 100%; background: #c33; }
 .hub-stats .wanted .what { font-size: 11px; color: #889; line-height: 1.35; max-width: 320px; }
 .hub-stats .sack { margin-top: 6px; font-size: 14px; color: #c9a; }
+.burn-hud { position: absolute; left: 0; right: 0; bottom: 48px; text-align: center; text-shadow: 2px 2px 0 #000; pointer-events: none; }
+.burn-hud .burn-title { color: #ff7a2a; font-size: 26px; letter-spacing: 6px; }
+.burn-hud .burn-name { color: #ddd; font-size: 18px; margin: 6px 0 12px; min-height: 22px; }
+.burn-hud .btn { pointer-events: auto; }
 .hub-stats .sack .btn { margin-left: 8px; font-size: 12px; padding: 3px 8px; }
 #hud-hp { position: absolute; left: 16px; bottom: 18px; width: 220px; height: 12px; border: 2px solid #400; background: #100; }
 #hud-hp-fill { height: 100%; width: 100%; background: linear-gradient(#e01020, #700010); }

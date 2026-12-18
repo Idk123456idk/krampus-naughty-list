@@ -774,7 +774,7 @@ export class Drive {
   }
   packOutside(n) {
     const owner = n.owner || n, job = this.game.job;
-    if (!pack(job, owner.rec, owner.rec?.name || fullName(owner.p), owner.cop)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    if (!pack(job, owner.rec, owner.rec?.name || fullName(owner.p), owner.cop, owner.p.model, owner.height)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
     for (const x of [owner, owner.half]) if (x && this.outside.includes(x)) this.removeNpc(x);
     owner.packed = true;
     audio.play('clothing_thud', { vol: 0.8, rate: 0.7 }); audio.play('squelching_2', { vol: 0.5, rate: 0.6 });

@@ -723,7 +723,7 @@ export class House {
     this.goTo(k, best.floor, best.pos, k.run);
   }
   packBody(v) {
-    if (!pack(this.job, v.rec, fullName(v.p), v.cop)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
+    if (!pack(this.job, v.rec, fullName(v.p), v.cop, v.p.model, v.height)) { log(`The sack is full (${sackSize()}). Burn what's in it at the lair.`, 'grey'); return; }
     v.packed = true; v.ragdoll = null; v.floor = -1;
     v.actor.root.visible = false;
     if (v.half) { v.half.actor.root.visible = false; v.half.ragdoll = null; }

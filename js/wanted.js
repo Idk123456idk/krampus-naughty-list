@@ -55,11 +55,11 @@ export function describe(s = stars()) {
 export const sackSize = () => save.has('sack') ? 6 : 3;
 export const sackRoom = () => sackSize() - (save.data.sack || []).length;
 // put a kill record's body in the sack; false if it's full
-export function pack(job, rec, name, cop = false) {
+export function pack(job, rec, name, cop = false, model = null, height = 1.75) {
   const d = save.data;
   d.sack ||= [];
   if (d.sack.length >= sackSize()) return false;
-  d.sack.push({ name, cop: !!cop, night: job?.id || 0 });
+  d.sack.push({ name, cop: !!cop, night: job?.id || 0, model, height });
   if (rec) rec.packed = true;
   save.write();
   return true;

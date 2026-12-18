@@ -1,13 +1,18 @@
 // The Lair: Krampus' hideout. Naughty List, Armory, Tools, Skins, Vans.
 import * as THREE from 'three';
-import { loadGLB, loadTexture, pick, rand, cloneScene } from './assets.js';
+import { loadGLB, loadTexture, pick, rand, cloneScene, clamp, lerp } from './assets.js';
 import { Actor } from './actor.js';
 import { audio } from './audio.js';
 import { save } from './save.js';
 import { stars, starText, toNext, describe, burn, sackSize } from './wanted.js';
 import { WEAPONS, TOOLS, SKINS, CARS, TIERS, UPGRADES, UPGRADE_COST, MAX_LEVEL, perks, weaponDamage } from './data.js';
-import { makeList, portrait, fullName } from './list.js';
+import { makeList, portrait, fullName, randomPerson } from './list.js';
+import { Ragdoll } from './ragdoll.js';
+import { Fire } from './fire.js';
+import { psxify } from './psx.js';
 import { screen, hud, esc, log } from './ui.js';
+
+const CHAR = new THREE.Color(0.035, 0.02, 0.015);
 
 export class Hub {
   constructor(game) { this.game = game; this.tab = 'list'; }
@@ -43,8 +48,28 @@ export class Hub {
     santa.scale.setScalar(1.7 / sh); santa.rotation.set(-Math.PI / 2, 0, 0.6); santa.position.y = 0.15;
     this.santa = santa;
     this.killerPos = new THREE.Vector3(0, 0, -0.6);
-    this.t = 0;
+    this.buildPit();
+    this.t = 0; this.burnBlend = 0; this.pyre = [];
   }
+  // The fire pit where the sack gets emptied: a ring of stones, charred logs, coals and the ash of everyone so far.
+  buildPit() {
+    const s = this.scene, c = this.pit = new THREE.Vector3(-0.85, 0, 0.65);
+    const mat = (color, emissive = 0) => psxify(new THREE.MeshLambertMaterial({ color, emissive }));
+    const stone = mat(0x4a4642), log = mat(0x24160e, 0x1a0500), coals = mat(0x1a0c08, 0x3a0c02);
+    for (let i = 0; i < 13; i++) {
+      const a = i / 13 * Math.PI * 2, o = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2 + (i % 3) * 0.04, 0.24), stone);
+      o.position.set(c.x + Math.cos(a) * 1.02, 0.11, c.z + Math.sin(a) * 1.02); o.rotation.y = -a + (i % 2) * 0.2; s.add(o);
+    }
+    const bed = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.05, 14), coals); bed.position.set(c.x, 0.03, c.z); s.add(bed);
+    for (let i = 0; i < 4; i++) {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 1.4), log);
+      o.position.set(c.x, 0.1 + (i % 2) * 0.1, c.z); o.rotation.set(0.1 * (i % 2 ? 1 : -1), i * Math.PI / 4 + 0.3, 0); s.add(o);
+    }
+    this.ash = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.72, 0.24, 12), mat(0x45403c)); this.ash.position.set(c.x, 0.08, c.z); s.add(this.ash);
+    this.updateAsh();
+    this.fire = new Fire(s, c.clone().setY(0.05), 0.9);
+  }
+  updateAsh() { const n = save.data.burned || 0; this.ash.visible = n > 0; this.ash.scale.set(1, Math.min(1.6, 0.3 + n * 0.12), 1).multiplyScalar(Math.min(1.25, 0.55 + n * 0.05)); }
   async setKiller() {
     if (this.killer && this.killer.modelName === save.data.skin) { await this.killer.setWeapon(WEAPONS.find(w => w.id === save.data.weapon)); return; }
     if (this.killer) this.killer.dispose();
@@ -70,12 +95,19 @@ export class Hub {
   update(dt) {
     this.t += dt;
     const a = this.t * 0.12;
-    this.camera.position.set(Math.sin(a) * 1.6 + 1.2, 1.9 + Math.sin(this.t * 0.3) * 0.1, 4.2 + Math.cos(a) * 0.6);
-    this.camera.lookAt(0.6, 1.25, -0.6);
+    // while the sack burns the camera moves in on the fire pit
+    this.burnBlend = clamp(this.burnBlend + (this.burning ? dt : -dt) * 0.8, 0, 1);
+    const k = this.burnBlend * this.burnBlend * (3 - 2 * this.burnBlend), P = this.pit;
+    this.camera.position.set(Math.sin(a) * 1.6 + 1.2, 1.9 + Math.sin(this.t * 0.3) * 0.1, 4.2 + Math.cos(a) * 0.6)
+      .lerp(new THREE.Vector3(P.x + 1.3 + Math.sin(this.t * 0.2) * 0.3, 3.4, P.z + 2.6), k);
+    this.camera.lookAt(new THREE.Vector3(0.6, 1.25, -0.6).lerp(P.clone().setY(0.15), k));
+    this.fire.update(dt, this.t);
+    this.updatePyre(dt);
     for (const [i, l] of this.candles.entries()) l.intensity = 5 + Math.sin(this.t * (7 + i) + i) * 0.8 + Math.random() * 0.8;
     this.treeLight.color.setHSL((Math.floor(this.t * 1.5) % 3) / 3, 1, 0.5);
     if (this.killer) {
-      this.killer.root.rotation.y = 0.35 + Math.sin(this.t * 0.4) * 0.12;
+      const face = Math.atan2(this.pit.x - this.killerPos.x, this.pit.z - this.killerPos.z);
+      this.killer.root.rotation.y = lerp(0.35 + Math.sin(this.t * 0.4) * 0.12, face, k);
       this.killer.animate(dt, 'idle', { weapon: true, menace: true });
     }
   }
@@ -126,18 +158,88 @@ export class Hub {
     if (this.tab === 'touch') this.game.touch.renderSettings(R);
     if (this.tab === 'hands') this.renderHands(R);
   }
-  // The furnace under the lair: what goes in the sack and gets burned is never found by the police.
-  burnSack() {
-    const names = (save.data.sack || []).map(s => s.name);
-    const n = burn(); if (!n) return;
-    audio.play('light_match', { vol: 0.9 }); audio.play('growl', { vol: 0.4, rate: 0.7 });
-    setTimeout(() => audio.play('eerie', { vol: 0.3, dur: 2.5 }), 500);
-    this.render();
-    const el = screen(`<div class="center-panel panel"><h1>THE FURNACE</h1>
-      <div class="flavor">You tip the sack into the fire. ${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. The chimney smokes all night. There is nothing left for the police to find.</div>
+  // The fire pit: every body in the sack is thrown on, burns black and falls apart into the ash. What is burned here
+  // is never found by the police.
+  sleep(ms) { return new Promise(r => setTimeout(r, this.skip ? 0 : ms)); }
+  async burnSack() {
+    const entries = [...(save.data.sack || [])];
+    if (this.burning || !entries.length) return;
+    this.burning = true; this.skip = false;
+    const el = screen(`<div class="burn-hud"><div class="burn-title">THE FIRE PIT</div><div class="burn-name" id="burn-name">&nbsp;</div>
+      <button class="btn" id="burn-skip">SKIP</button></div>`);
+    el.querySelector('#burn-skip').onclick = () => { this.skip = true; };
+    audio.play('light_match', { vol: 0.9 });
+    audio.loop('fire', 'ambient_wind', 0.5, 0.45);
+    this.fire.level = 0.55; this.fire.burst(this.pit.clone().setY(0.3), 90, 3);
+    await this.sleep(1300);
+    for (const [i, e] of entries.entries()) {
+      if (this.skip) break;
+      const name = el.querySelector('#burn-name'); if (name) name.textContent = entries.length > 1 ? `${e.name}  (${i + 1}/${entries.length})` : e.name;
+      try { await this.throwOn(e); } catch (err) { console.warn('pyre', err); }
+      this.fire.level = Math.min(1, 0.55 + this.pyre.filter(b => !b.gone).length * 0.15);
+      await this.sleep(1500);
+    }
+    // until the last of them is ash
+    for (let n = 0; n < 70 && this.pyre.some(b => !b.gone) && !this.skip; n++) await this.sleep(100);
+    for (const b of this.pyre) if (!b.gone) this.crumble(b);
+    this.pyre = [];
+    const names = entries.map(e => e.name), n = burn();
+    this.updateAsh();
+    this.fire.level = 0.25; audio.stopLoop('fire');
+    setTimeout(() => audio.play('eerie', { vol: 0.3, dur: 2.5 }), 200);
+    const panel = screen(`<div class="center-panel panel"><h1>ASHES</h1>
+      <div class="flavor">${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` and ${names.length - 4} more` : ''}. The chimney smoked all night. There is nothing left for the police to find.</div>
       <div class="row total"><span>Burned</span><span>${n}</span></div>
       <div class="btns"><button class="btn big" id="cont">BACK TO THE LAIR</button></div></div>`);
-    el.querySelector('#cont').onclick = () => { audio.play('select_1'); this.render(); };
+    panel.querySelector('#cont').onclick = () => { audio.play('select_1'); this.burning = false; this.render(); };
+  }
+  // one body from the sack, flung onto the coals: it lands limp, catches, chars and collapses
+  async throwOn(e) {
+    const model = e.model || randomPerson(e.cop ? 'police' : 'civ').model;
+    const a = await Actor.create(model, e.height || 1.75);
+    a.ownMats = [];
+    a.model.traverse(o => {
+      if (!o.isMesh) return;
+      const own = (src) => { const m = src.clone(); m.onBeforeCompile = src.onBeforeCompile; m.customProgramCacheKey = src.customProgramCacheKey; m.userData.base = m.color?.clone(); a.ownMats.push(m); return m; };
+      o.material = Array.isArray(o.material) ? o.material.map(own) : own(o.material);
+    });
+    a.animate(0.016, 'idle', {});
+    // lying flat, dropped in over the middle of the pit
+    a.root.rotation.y = Math.random() * Math.PI * 2; a.body.rotation.x = -Math.PI / 2 * (Math.random() < 0.5 ? 1 : -1);
+    a.root.updateMatrixWorld(true);
+    a.root.position.add(this.pit.clone().setY(1.6).sub(a.boneWorld('Hips')));
+    this.scene.add(a.root);
+    let rag = null;
+    try { rag = new Ragdoll(a, { floorY: 0.1 }); rag.push(new THREE.Vector3(rand(-0.3, 0.3), -1, rand(-0.3, 0.3)).normalize(), 2); } catch (err) { console.warn('pyre ragdoll', err); }
+    const bones = ['Hips', 'Spine2', 'Head', 'LeftLeg', 'RightLeg', 'LeftForeArm', 'RightForeArm', 'LeftUpLeg', 'RightUpLeg'];
+    const b = { actor: a, rag, t: 0, gone: false, src: () => a.boneWorld(pick(bones)) };
+    this.pyre.push(b); this.fire.sources.push(b.src);
+    audio.play('whoosh_1', { vol: 0.6, rate: 0.6 }); audio.play('growl', { vol: 0.3, rate: 0.75, dur: 0.8 });
+    setTimeout(() => { if (b.gone) return; audio.play('clothing_thud', { vol: 0.8 }); audio.play('crunch_quick', { vol: 0.4, rate: 0.7 }); this.fire.burst(a.boneWorld('Hips'), 60, 2.6); }, 450);
+  }
+  updatePyre(dt) {
+    for (const b of this.pyre) {
+      if (b.gone) continue;
+      b.t += dt;
+      b.rag?.update(dt);
+      // the skin blackens; embers glow through it, brightest halfway, then it goes dull before it falls in
+      const k = clamp((b.t - 0.6) / 3.4, 0, 1), glow = Math.sin(k * Math.PI) * (0.75 + Math.random() * 0.25);
+      for (const m of b.actor.ownMats) {
+        if (m.userData.base) m.color.copy(m.userData.base).lerp(CHAR, k);
+        if (m.emissive) m.emissive.setRGB(0.55 * glow, 0.14 * glow, 0.02 * glow);
+      }
+      if (Math.random() < dt * 4) audio.play('crunch_quick', { vol: 0.12, rate: rand(1.4, 2.2) });
+      if (b.t > 5) this.crumble(b);
+    }
+  }
+  crumble(b) {
+    if (b.gone) return;
+    b.gone = true;
+    const p = b.actor.boneWorld('Hips');
+    this.fire.burst(p, 90, 2.2);
+    this.fire.sources = this.fire.sources.filter(s => s !== b.src);
+    b.actor.dispose();
+    audio.play('crunch', { vol: 0.5, rate: 0.6 });
   }
   async renderList(R) {
     const d = save.data;

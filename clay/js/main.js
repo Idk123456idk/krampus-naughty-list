@@ -4,6 +4,7 @@ import { analyze, describe, ORGAN_DEFS, BONE_DEFS, ORGAN_ORDER, BONE_ORDER, DEFA
 import { AnatomyView } from './view.js';
 import { Lab, WEAPONS } from './lab.js';
 import { sfx, sound, unlockAudio } from './audio.js';
+import { loadImage, segment, symmetry, makeShape, buildModel, drawPreview } from './photo.js';
 
 const $ = id => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -543,6 +544,62 @@ function setClayColor(c) { clayColor.set(c); clayMat.color.set(c); state.color =
 $('shapes').onclick = () => { $('sheet').hidden = false; };
 $('sheetClose').onclick = () => { $('sheet').hidden = true; };
 $('sheet').onclick = e => { if (e.target === $('sheet')) $('sheet').hidden = true; };
+
+// ---------------------------------------------------------------- picture -> creature
+const pic = { src: null, seg: null, view: 'side', busy: false };
+$('fromPic').onclick = () => { $('picFile').value = ''; $('picFile').click(); };
+$('picFile').onchange = async () => {
+  const f = $('picFile').files && $('picFile').files[0]; if (!f) return;
+  try {
+    pic.src = await loadImage(f);
+  } catch (err) { hint(err.message || 'That picture could not be opened', 3000); return; }
+  $('sheet').hidden = true;
+  $('pic').hidden = false;
+  const cv = $('picCv'), k = pic.src.w / pic.src.h;
+  cv.width = 640; cv.height = Math.round(Math.max(260, Math.min(520, 640 / k)));
+  cutPicture(true);
+};
+function setPicView(v) {
+  pic.view = v;
+  document.querySelectorAll('#pic .seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+}
+function cutPicture(guessView) {
+  pic.seg = segment(pic.src.data, +$('picTol').value);
+  drawPreview($('picCv'), pic.src, pic.seg);
+  const note = $('picNote');
+  const ok = pic.seg.frac > 0.015 && pic.seg.frac < 0.96;
+  if (guessView && ok) setPicView(symmetry(pic.seg) > 0.8 ? 'front' : 'side');
+  note.classList.toggle('bad', !ok);
+  note.textContent = ok ? 'The green line shows what becomes clay. Move the slider if it cut off too much or too little.'
+    : 'Could not find a creature. Try the slider, or a picture with a plain background.';
+  $('picGo').disabled = !ok;
+}
+$('picTol').oninput = () => { if (pic.src) cutPicture(false); };
+document.querySelectorAll('#pic .seg button').forEach(b => b.onclick = () => setPicView(b.dataset.v));
+$('picCancel').onclick = () => { $('pic').hidden = true; };
+$('pic').onclick = e => { if (e.target === $('pic')) $('pic').hidden = true; };
+$('picGo').onclick = () => {
+  if (pic.busy || !pic.seg) return;
+  pic.busy = true; $('picGo').disabled = true; $('picGo').textContent = 'Shaping…';
+  setTimeout(() => {
+    try {
+      const S = makeShape(pic.seg, pic.view);
+      clay.pushUndo();
+      buildModel(S, clay);
+      clay.changed();
+      $('pic').hidden = true;
+      if (state.mode !== 'sculpt') setMode('sculpt');
+      // look at it the way the picture shows it
+      orbit.th = pic.view === 'side' ? -Math.PI / 2 : 0; orbit.ph = 1.35;
+      updateStand(); recompute(false); scheduleSave(); sfx.pop(); fitCamera();
+      hint('Here it is. Fix anything with Pull, Add, Carve and Smooth · Undo brings the old one back', 4200);
+    } catch (err) {
+      console.error(err);
+      hint('That picture did not work out. Try another one', 3000);
+    }
+    pic.busy = false; $('picGo').disabled = false; $('picGo').textContent = 'Make it';
+  }, 40);
+};
 
 // ---------------------------------------------------------------- vitals panel
 let vitalsAll = false;

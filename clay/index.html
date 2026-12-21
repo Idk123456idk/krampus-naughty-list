@@ -96,9 +96,30 @@
 
 <div id="sheet" hidden>
   <div class="sheet-in">
-    <div class="sub">Start from a shape</div>
+    <button type="button" id="fromPic" class="picbtn"><b>From a picture</b><small>Photo or drawing of a creature: it becomes clay</small></button>
+    <input type="file" id="picFile" accept="image/*" hidden>
+    <div class="sub">Or start from a shape</div>
     <div class="shapes" id="shapeList"></div>
     <button type="button" id="sheetClose">Close</button>
+  </div>
+</div>
+
+<div id="pic" hidden>
+  <div class="sheet-in">
+    <div class="sub">Make a creature from a picture</div>
+    <canvas id="picCv" width="640" height="420" aria-label="Your picture with the cut-out outlined"></canvas>
+    <div class="picnote" id="picNote">The green line shows what becomes clay.</div>
+    <div class="row sliders">
+      <label>Cut-out <input type="range" id="picTol" min="0" max="1" step="0.01" value="0.45"></label>
+    </div>
+    <div class="row seg" role="group" aria-label="Which way the creature faces in the picture">
+      <button type="button" data-v="side">Side view</button>
+      <button type="button" data-v="front">Front view</button>
+    </div>
+    <div class="row">
+      <button type="button" id="picCancel">Cancel</button>
+      <button type="button" id="picGo" class="tg on">Make it</button>
+    </div>
   </div>
 </div>
 

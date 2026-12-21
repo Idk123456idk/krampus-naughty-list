@@ -148,7 +148,14 @@ input[type=range]:focus-visible { outline: 2px solid var(--acc); border-radius: 
 .chips button.on { background: rgba(255, 240, 230, 0.16); color: var(--ink); border-color: rgba(255,240,230,.28); font-weight: 600; }
 #p-anatomy { max-height: 38vh; overflow-y: auto; touch-action: pan-y; padding-bottom: 2px; }
 
-#sheet { position: fixed; inset: 0; z-index: 8; background: rgba(8, 4, 2, 0.5); display: flex; align-items: flex-end; justify-content: center; }
+#sheet, #pic { position: fixed; inset: 0; z-index: 8; background: rgba(8, 4, 2, 0.5); display: flex; align-items: flex-end; justify-content: center; }
+.picbtn { min-height: 64px; display: flex; flex-direction: column; justify-content: center; align-items: flex-start; padding: 8px 14px; text-align: left; white-space: normal; background: rgba(77, 226, 196, 0.14); border-color: rgba(77, 226, 196, 0.45); }
+.picbtn b { font-weight: 600; font-size: 16px; }
+.picbtn small { color: var(--dim); font-size: 12px; }
+#picCv { width: 100%; height: auto; max-height: 42vh; object-fit: contain; border-radius: 12px; background: #120b08; }
+.picnote { font-size: 13px; color: var(--dim); min-height: 1.3em; }
+.picnote.bad { color: #ff9a7a; }
+#pic .row > button { flex: 1; }
 .sheet-in {
   width: min(560px, 100%); background: #251a15; border-radius: 20px 20px 0 0;
   padding: 14px calc(var(--sar) + 14px) calc(var(--sab) + 14px) calc(var(--sal) + 14px);

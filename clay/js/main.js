@@ -200,7 +200,7 @@ function rayAt(x, y) {
   rc.setFromCamera(ndc, camera); rc.far = 100;
   return rc;
 }
-// one finger on empty space drags the world under it: the camera moves, the creature stays.
+// two fingers drag the world under them: the camera moves, the creature stays.
 // in the lab it slides along the ground, in the studio along the screen.
 function startPan(x, y) {
   const plane = state.mode === 'test'
@@ -208,12 +208,24 @@ function startPan(x, y) {
     : new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new V3()), orbit.target);
   const anchor = planePoint(x, y, plane);
   if (!anchor) return { type: 'orbit' };
-  if (state.mode === 'test' && orbit.follow) { orbit.follow = false; $('follow').classList.remove('on'); }
   return { type: 'pan', plane, anchor };
 }
-// what one finger does when it is not on the clay / creature
-function emptyGesture(x, y) {
-  return state.mode === 'sculpt' && state.tool === 'turn' ? { type: 'orbit' } : startPan(x, y);
+function panTo(g, x, y) {
+  const q = planePoint(x, y, g.plane);
+  if (!q) return;
+  const d = g.anchor.clone().sub(q);
+  if (d.length() > 8) d.setLength(8);
+  orbit.target.add(d);
+  if (state.mode === 'test') {
+    orbit.target.x = Math.max(-58, Math.min(58, orbit.target.x));
+    orbit.target.z = Math.max(-58, Math.min(58, orbit.target.z));
+  } else if (orbit.target.length() > 6) orbit.target.setLength(6);
+  orbit.apply();
+}
+function startPinch() {
+  const [a, b] = [...ptrs.values()];
+  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+  return { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), mx0: mx, my0: my, moving: false };
 }
 function hitClay(x, y) {
   clay.geo.computeBoundingSphere();
@@ -232,8 +244,7 @@ canvas.addEventListener('pointerdown', e => {
   if (ptrs.size === 2) {
     if (gesture && gesture.type === 'sculpt') cancelStroke();
     if (gesture && gesture.type === 'grab') lab.grabEnd();
-    const [a, b] = [...ptrs.values()];
-    gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    gesture = startPinch();
     placeRings(null);
     return;
   }
@@ -253,7 +264,7 @@ canvas.addEventListener('pointerdown', e => {
       }
     } else { gesture = { type: 'tap', id: e.pointerId }; return; }
   }
-  gesture = emptyGesture(x, y);
+  gesture = { type: 'orbit' };
   // double tap on empty space frames the creature again
   const now = performance.now();
   if (now - lastEmptyTap < 320 && state.mode !== 'test') { fitCamera(); lastEmptyTap = 0; } else lastEmptyTap = now;
@@ -270,22 +281,18 @@ canvas.addEventListener('pointermove', e => {
     const [a, b] = [...ptrs.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     if (gesture.d > 0 && d > 0) orbit.zoom(gesture.d / d);
-    orbit.rotate((mx - gesture.mx) * 0.6, (my - gesture.my) * 0.6);
-    gesture.d = d; gesture.mx = mx; gesture.my = my;
+    gesture.d = d;
+    // the fingers have to travel a bit before it counts as moving, so a plain pinch only zooms
+    if (!gesture.moving && Math.hypot(mx - gesture.mx0, my - gesture.my0) > 14) {
+      gesture.moving = true;
+      if (state.mode === 'test' && orbit.follow) { orbit.follow = false; $('follow').classList.remove('on'); }
+      const p = startPan(mx, my); gesture.plane = p.plane; gesture.anchor = p.anchor;
+    }
+    if (gesture.moving && gesture.anchor) panTo(gesture, mx, my); else orbit.apply();
   } else if (gesture.type === 'orbit') {
     orbit.rotate(dx, dy);
   } else if (gesture.type === 'tap') {
-    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) gesture = startPan(p.x, p.y);
-  } else if (gesture.type === 'pan') {
-    const q = planePoint(e.clientX, e.clientY, gesture.plane);
-    if (q) {
-      orbit.target.add(gesture.anchor.clone().sub(q));
-      if (state.mode === 'test') {
-        orbit.target.x = Math.max(-58, Math.min(58, orbit.target.x));
-        orbit.target.z = Math.max(-58, Math.min(58, orbit.target.z));
-      } else if (orbit.target.length() > 6) orbit.target.setLength(6);
-      orbit.apply();
-    }
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) gesture = { type: 'orbit' };
   } else if (gesture.type === 'sculpt') {
     gesture.x = e.clientX; gesture.y = e.clientY;
     if (state.tool === 'grab') {
@@ -307,7 +314,7 @@ function endPointer(e) {
   ptrs.delete(e.pointerId);
   if (!gesture) return;
   if (gesture.type === 'pinch') {
-    if (ptrs.size === 1) { const r = [...ptrs.values()][0]; gesture = emptyGesture(r.x, r.y); } else gesture = null;
+    gesture = ptrs.size === 1 ? { type: 'orbit' } : null;
     return;
   }
   if (gesture.type === 'sculpt') endStroke();
@@ -404,7 +411,7 @@ function setMode(m) {
     orbit.follow = true; $('follow').classList.add('on');
     startLab();
     orbit.r = 10; orbit.ph = 1.18; orbit.th = 0.35;
-    hint('Drag the creature to throw it · one finger moves the camera · two fingers turn and zoom', 5000);
+    hint('Drag the creature to throw it · one finger turns the camera · two fingers move and zoom', 5000);
   } else {
     if (prev === 'test') {
       lab.stop();
@@ -418,7 +425,7 @@ function setMode(m) {
       requestAnimationFrame(() => { resize(); fitCamera(); });
     }
     if (m === 'anatomy') { setXray(true); hint('Tap organs and bones to add or remove them · they rearrange to fit the body'); }
-    else hint('Drag on the clay to sculpt · one finger beside it moves the camera · two fingers turn and zoom · double-tap to frame');
+    else hint('Drag on the clay to sculpt · one finger beside it turns · two fingers move and zoom · double-tap to frame');
   }
   renderInfo();
   requestAnimationFrame(resize);
@@ -636,7 +643,7 @@ function start(data) {
   recompute(true);
   setXray(false);
   resize(); fitCamera();
-  hint('Drag on the clay to sculpt · one finger beside it moves the camera · two fingers turn and zoom', 5000);
+  hint('Drag on the clay to sculpt · one finger beside it turns · two fingers move and zoom', 5000);
   requestAnimationFrame(frame);
 }
 const hot = window.claude && window.claude.hot;

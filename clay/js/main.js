@@ -22,6 +22,7 @@ const scene = new THREE.Scene();
 const BG_STUDIO = new THREE.Color(0x231915), BG_LAB = new THREE.Color(0x1f2a2c);
 scene.background = BG_STUDIO.clone();
 scene.fog = new THREE.Fog(0x231915, 14, 40);
+const FOG_STUDIO = [14, 40], FOG_LAB = [30, 85];
 const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 100);
 
 scene.add(new THREE.HemisphereLight(0xfff1e0, 0x3a2a22, 1.15));
@@ -41,12 +42,32 @@ const standFoot = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.5, 1.6, 24),
 studio.add(standFoot);
 
 // ---------------------------------------------------------------- clay
-const clay = new Clay(5);
+const clay = new Clay(6);
 const clayColor = new THREE.Color(0xd9835a);
 const clayMat = new THREE.MeshStandardMaterial({ color: clayColor.clone(), roughness: 0.72, metalness: 0, transparent: true, opacity: 1 });
 const sculptMesh = new THREE.Mesh(clay.geo, clayMat);
 sculptMesh.castShadow = true; sculptMesh.renderOrder = 10;
 scene.add(sculptMesh);
+
+// brush cursor: a ring on the clay (and its mirror image)
+const ringGeo = new THREE.RingGeometry(0.9, 1, 48);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.75, depthTest: false });
+const rings = [new THREE.Mesh(ringGeo, ringMat), new THREE.Mesh(ringGeo, ringMat.clone())];
+rings[1].material.opacity = 0.35;
+for (const r of rings) { r.renderOrder = 20; r.visible = false; scene.add(r); }
+const hover = { x: 0, y: 0, on: false, dirty: false };
+function placeRings(point, normal) {
+  const show = point && state.mode === 'sculpt' && state.tool !== 'turn';
+  rings[0].visible = !!show; rings[1].visible = !!show && clay.mirror && Math.abs(point.x) > state.size * 0.3;
+  if (!show) return;
+  const n = normal.clone().normalize();
+  rings[0].position.copy(point).addScaledVector(n, 0.01);
+  rings[0].quaternion.setFromUnitVectors(new V3(0, 0, 1), n);
+  rings[1].position.set(-point.x, point.y, point.z).addScaledVector(new V3(-n.x, n.y, n.z), 0.01);
+  rings[1].quaternion.setFromUnitVectors(new V3(0, 0, 1), new V3(-n.x, n.y, n.z));
+  for (const r of rings) r.scale.setScalar(state.size);
+  ringMat.color.set(state.tool === 'carve' ? 0xff9a7a : state.tool === 'smooth' ? 0x9fe9ff : 0xffffff);
+}
 
 const view = new AnatomyView();
 scene.add(view.root);
@@ -132,7 +153,7 @@ function updateStand() {
 
 // ---------------------------------------------------------------- camera orbit
 const orbit = {
-  target: new V3(0, 0, 0), r: 4.6, th: 0.0, ph: 1.32, tgtGoal: new V3(),
+  target: new V3(0, 0, 0), r: 4.6, th: 0.0, ph: 1.32, tgtGoal: new V3(), follow: true,
   apply() {
     const s = Math.sin(this.ph);
     camera.position.set(this.target.x + this.r * s * Math.sin(this.th), this.target.y + this.r * Math.cos(this.ph), this.target.z + this.r * s * Math.cos(this.th));
@@ -140,7 +161,7 @@ const orbit = {
     camera.lookAt(this.target);
   },
   rotate(dx, dy) { this.th -= dx * 0.008; this.ph = Math.max(0.12, Math.min(state.mode === 'test' ? 1.52 : 2.95, this.ph - dy * 0.008)); },
-  zoom(f) { this.r = Math.max(state.mode === 'test' ? 3 : 1.6, Math.min(state.mode === 'test' ? 22 : 12, this.r * f)); },
+  zoom(f) { this.r = Math.max(state.mode === 'test' ? 3 : 1.6, Math.min(state.mode === 'test' ? 45 : 12, this.r * f)); },
 };
 
 let viewFrac = 1;
@@ -179,6 +200,21 @@ function rayAt(x, y) {
   rc.setFromCamera(ndc, camera); rc.far = 100;
   return rc;
 }
+// one finger on empty space drags the world under it: the camera moves, the creature stays.
+// in the lab it slides along the ground, in the studio along the screen.
+function startPan(x, y) {
+  const plane = state.mode === 'test'
+    ? new THREE.Plane(new V3(0, 1, 0), -orbit.target.y)
+    : new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new V3()), orbit.target);
+  const anchor = planePoint(x, y, plane);
+  if (!anchor) return { type: 'orbit' };
+  if (state.mode === 'test' && orbit.follow) { orbit.follow = false; $('follow').classList.remove('on'); }
+  return { type: 'pan', plane, anchor };
+}
+// what one finger does when it is not on the clay / creature
+function emptyGesture(x, y) {
+  return state.mode === 'sculpt' && state.tool === 'turn' ? { type: 'orbit' } : startPan(x, y);
+}
 function hitClay(x, y) {
   clay.geo.computeBoundingSphere();
   const h = rayAt(x, y).intersectObject(sculptMesh, false);
@@ -198,6 +234,7 @@ canvas.addEventListener('pointerdown', e => {
     if (gesture && gesture.type === 'grab') lab.grabEnd();
     const [a, b] = [...ptrs.values()];
     gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    placeRings(null);
     return;
   }
   if (ptrs.size > 2) return;
@@ -216,7 +253,7 @@ canvas.addEventListener('pointerdown', e => {
       }
     } else { gesture = { type: 'tap', id: e.pointerId }; return; }
   }
-  gesture = { type: 'orbit' };
+  gesture = emptyGesture(x, y);
   // double tap on empty space frames the creature again
   const now = performance.now();
   if (now - lastEmptyTap < 320 && state.mode !== 'test') { fitCamera(); lastEmptyTap = 0; } else lastEmptyTap = now;
@@ -224,6 +261,7 @@ canvas.addEventListener('pointerdown', e => {
 let lastEmptyTap = 0;
 
 canvas.addEventListener('pointermove', e => {
+  hover.x = e.clientX; hover.y = e.clientY; hover.on = e.pointerType === 'mouse'; hover.dirty = true;
   const p = ptrs.get(e.pointerId); if (!p) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y;
   p.x = e.clientX; p.y = e.clientY;
@@ -237,12 +275,25 @@ canvas.addEventListener('pointermove', e => {
   } else if (gesture.type === 'orbit') {
     orbit.rotate(dx, dy);
   } else if (gesture.type === 'tap') {
-    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) gesture = { type: 'orbit' };
+    if (Math.hypot(p.x - p.x0, p.y - p.y0) > 12) gesture = startPan(p.x, p.y);
+  } else if (gesture.type === 'pan') {
+    const q = planePoint(e.clientX, e.clientY, gesture.plane);
+    if (q) {
+      orbit.target.add(gesture.anchor.clone().sub(q));
+      if (state.mode === 'test') {
+        orbit.target.x = Math.max(-58, Math.min(58, orbit.target.x));
+        orbit.target.z = Math.max(-58, Math.min(58, orbit.target.z));
+      } else if (orbit.target.length() > 6) orbit.target.setLength(6);
+      orbit.apply();
+    }
   } else if (gesture.type === 'sculpt') {
     gesture.x = e.clientX; gesture.y = e.clientY;
     if (state.tool === 'grab') {
       const q = planePoint(e.clientX, e.clientY, gesture.plane);
-      if (q) { const d = q.sub(gesture.start); clay.moveGrab(d.x, d.y, d.z); gesture.moved = true; }
+      if (q) {
+        const d = q.sub(gesture.start); clay.moveGrab(d.x, d.y, d.z); gesture.moved = true;
+        rings[0].position.copy(gesture.start).add(d); rings[1].position.set(-rings[0].position.x, rings[0].position.y, rings[0].position.z);
+      }
       if (performance.now() - gesture.lastAnat > Math.max(450, lastAnatomyMs * 5)) { gesture.lastAnat = performance.now(); scheduleAnatomy(0, true); }
     }
   } else if (gesture.type === 'grab') {
@@ -256,7 +307,7 @@ function endPointer(e) {
   ptrs.delete(e.pointerId);
   if (!gesture) return;
   if (gesture.type === 'pinch') {
-    gesture = ptrs.size === 1 ? { type: 'orbit' } : null;
+    if (ptrs.size === 1) { const r = [...ptrs.values()][0]; gesture = emptyGesture(r.x, r.y); } else gesture = null;
     return;
   }
   if (gesture.type === 'sculpt') endStroke();
@@ -268,6 +319,7 @@ function endPointer(e) {
   gesture = null;
 }
 canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointerleave', () => { hover.on = false; placeRings(null); });
 canvas.addEventListener('pointercancel', endPointer);
 canvas.addEventListener('wheel', e => { e.preventDefault(); orbit.zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
@@ -280,27 +332,41 @@ function beginStroke(h, x, y) {
     gesture.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, h.point);
     gesture.start = h.point.clone();
     clay.beginGrab(h.point, state.size);
+    placeRings(h.point, h.face.normal);
   }
   sfx.sculpt();
 }
 function cancelStroke() {
+  placeRings(null);
   if (state.tool === 'grab') clay.stroke = null;
   clay.undo();
   gesture = null;
 }
 function endStroke() {
   if (state.tool === 'grab') clay.endGrab();
+  placeRings(null); hover.dirty = true;
   updateStand();
   scheduleAnatomy(30);
   scheduleSave();
 }
 function brushTick(dt) {
+  if (state.mode === 'sculpt' && hover.dirty && !(gesture && gesture.type === 'sculpt')) {
+    hover.dirty = false;
+    const h = hover.on ? hitClay(hover.x, hover.y) : null;
+    placeRings(h && h.point, h && h.face.normal);
+  }
   if (!gesture || gesture.type !== 'sculpt' || state.tool === 'grab') return;
-  const h = hitClay(gesture.x, gesture.y);
+  // re-aim when the finger moved (and now and then, as the clay grows under it)
+  gesture.aim = (gesture.aim || 0) + 1;
+  if (!gesture.hit || gesture.x !== gesture.hx || gesture.y !== gesture.hy || gesture.aim % 4 === 0) {
+    gesture.hit = hitClay(gesture.x, gesture.y) || gesture.hit; gesture.hx = gesture.x; gesture.hy = gesture.y;
+  }
+  const h = gesture.hit;
   if (!h) return;
+  placeRings(h.point, h.face.normal);
   const f = state.force;
-  if (state.tool === 'add') clay.inflate(h.point, state.size, f * 0.55 * dt);
-  else if (state.tool === 'carve') clay.inflate(h.point, state.size, -f * 0.45 * dt);
+  if (state.tool === 'add') clay.inflate(h.point, state.size, f * 0.55 * dt, h.face.normal);
+  else if (state.tool === 'carve') clay.inflate(h.point, state.size, -f * 0.45 * dt, h.face.normal);
   else if (state.tool === 'smooth') clay.smooth(h.point, state.size, Math.min(1, f * 6 * dt));
   gesture.ticks = (gesture.ticks || 0) + dt;
   if (gesture.ticks > 0.5) { gesture.ticks = 0; scheduleAnatomy(0, true); sfx.sculpt(); }
@@ -330,26 +396,29 @@ function setMode(m) {
   $('p-anatomy').hidden = m !== 'anatomy';
   $('p-test').hidden = m !== 'test';
   $('vitals').hidden = m !== 'test';
+  placeRings(null);
   $('death').hidden = true;
   if (m === 'test') {
     sculptMesh.visible = false; studio.visible = false;
-    scene.background.copy(BG_LAB); scene.fog.color.copy(BG_LAB);
+    scene.background.copy(BG_LAB); scene.fog.color.copy(BG_LAB); [scene.fog.near, scene.fog.far] = FOG_LAB;
+    orbit.follow = true; $('follow').classList.add('on');
     startLab();
     orbit.r = 10; orbit.ph = 1.18; orbit.th = 0.35;
-    hint(state.testTool === 'grab' ? 'Drag the creature to throw it · drag empty space to look around' : 'Tap the creature to stab it');
+    hint('Drag the creature to throw it · one finger moves the camera · two fingers turn and zoom', 5000);
   } else {
     if (prev === 'test') {
       lab.stop();
       view.root.matrix.identity(); view.root.matrixWorldNeedsUpdate = true;
       clayMat.color.copy(clayColor);
       sculptMesh.visible = true; studio.visible = true;
-      scene.background.copy(BG_STUDIO); scene.fog.color.copy(BG_STUDIO);
+      scene.background.copy(BG_STUDIO); scene.fog.color.copy(BG_STUDIO); [scene.fog.near, scene.fog.far] = FOG_STUDIO;
+      key.position.set(4, 9, 6); key.target.position.set(0, 0, 0);
       orbit.ph = 1.32;
       recompute(true);
       requestAnimationFrame(() => { resize(); fitCamera(); });
     }
     if (m === 'anatomy') { setXray(true); hint('Tap organs and bones to add or remove them · they rearrange to fit the body'); }
-    else hint('Drag on the clay to sculpt · drag beside it to turn · pinch to zoom · double-tap to frame');
+    else hint('Drag on the clay to sculpt · one finger beside it moves the camera · two fingers turn and zoom · double-tap to frame');
   }
   renderInfo();
   requestAnimationFrame(resize);
@@ -379,10 +448,11 @@ $('snd').onclick = () => { unlockAudio(); sound.on = !sound.on; $('snd').classLi
 $('snd').classList.toggle('on', sound.on);
 $('drop').onclick = () => lab.active && lab.drop();
 $('launch').onclick = () => lab.active && lab.launch();
-$('spikes').onclick = () => { lab.setSpikes(!lab.spikesOn); $('spikes').classList.toggle('on', lab.spikesOn); if (lab.spikesOn) hint('Spike bed on the floor, spike wall at the back · try Launch', 2600); };
+$('spikes').onclick = () => { lab.setSpikes(!lab.spikesOn); $('spikes').classList.toggle('on', lab.spikesOn); if (lab.spikesOn) hint('Spike bed on the floor · try Launch', 2600); };
 $('slowmo').onclick = () => { lab.timeScale = lab.timeScale < 1 ? 1 : 0.25; $('slowmo').classList.toggle('on', lab.timeScale < 1); };
 $('reset').onclick = () => { $('death').hidden = true; startLab(); sfx.pop(); };
 $('firm').oninput = e => lab.setFirm(+e.target.value);
+$('follow').onclick = () => { orbit.follow = !orbit.follow; $('follow').classList.toggle('on', orbit.follow); };
 
 function chipHTML(key, def, color) {
   return `<button type="button" data-k="${key}" class="${state.cfg[key] ? 'on' : ''}"><span class="dot" style="background:${color}"></span>${def.name}</button>`;
@@ -412,30 +482,30 @@ function buildShape(id) {
   const m = clay.mirror; clay.mirror = true;
   clay.reset();
   if (id === 'biped') {
-    clay.pullAt([0, 1, 0], 0.5, [0, 0.45, 0]);
-    clay.pullAt([0, 1.5, 0], 0.42, [0, 0.35, 0]);
-    clay.bulb([0, 1.5, 0], 0.5, 0.025, 22);
+    clay.pullAt([0, 1, 0], 0.5, [0, 0.85, 0]);
+    clay.pullAt([0, 1.85, 0], 0.42, [0, 0.6, 0]);
+    clay.bulb([0, 2.05, 0], 0.5, 0.025, 22);
     clay.pullAt([1, 0.25, 0], 0.34, [0.95, -0.15, 0]);
     clay.bulb([1.45, 0.12, 0], 0.3, 0.02, 8);
     clay.pullAt([0.5, -0.86, 0], 0.34, [0.1, -1.0, 0]);
     clay.bulb([0.6, -1.5, 0], 0.3, 0.02, 8);
     clay.smoothAll(0.3, 2);
   } else if (id === 'quad') {
-    clay.pullAt([0, 0, 1], 0.95, [0, 0, 0.5]);
-    clay.pullAt([0, 0, -1], 0.95, [0, 0, -0.5]);
+    clay.pullAt([0, 0, 1], 0.95, [0, 0, 1.0]);
+    clay.pullAt([0, 0, -1], 0.95, [0, 0, -1.0]);
     clay.smoothAll(0.4, 3);
     clay.pullAt([0.5, -0.85, 1.1], 0.36, [0.05, -1.05, 0]);
     clay.pullAt([0.5, -0.85, -1.1], 0.36, [0.05, -1.05, 0]);
-    clay.pullAt([0, 0.45, 1.95], 0.46, [0, 0.55, 0.55]);
-    clay.bulb([0, 0.85, 2.3], 0.5, 0.025, 18);
-    clay.pullAt([0, 0.3, -2.0], 0.24, [0, 0.35, -0.9]);
+    clay.pullAt([0, 0.45, 1.95], 0.46, [0, 1.0, 1.0]);
+    clay.bulb([0, 1.3, 2.75], 0.5, 0.025, 20);
+    clay.pullAt([0, 0.3, -2.0], 0.24, [0, 0.6, -1.6]);
     clay.smoothAll(0.3, 2);
   } else if (id === 'worm') {
-    clay.pullAt([0, 0, 1], 1.1, [0, 0, 1.2]);
-    clay.pullAt([0, 0, -1], 1.1, [0, 0, -1.2]);
+    clay.pullAt([0, 0, 1], 1.1, [0, 0, 2.3]);
+    clay.pullAt([0, 0, -1], 1.1, [0, 0, -2.3]);
     clay.smoothAll(0.4, 4);
   } else if (id === 'star') {
-    clay.pullAt([0, 1, 0], 1.0, [0, -0.45, 0]);
+    clay.pullAt([0, 1, 0], 1.0, [0, -0.85, 0]);
     clay.mirror = false;
     for (let i = 0; i < 5; i++) {
       const a = i / 5 * Math.PI * 2;
@@ -504,7 +574,7 @@ function renderVitals() {
 }
 
 // ---------------------------------------------------------------- save / load
-const KEY = 'clayborn.v1';
+const KEY = 'clayborn.v2', OLD_KEY = 'clayborn.v1';
 function b64(arr) {
   const u8 = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength); let s = '';
   for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
@@ -524,7 +594,7 @@ function scheduleSave() {
   saveTimer = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(snapshot())); } catch (_) {} }, 600);
 }
 function load(data) {
-  if (!data) { try { data = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (_) { data = null; } }
+  if (!data) { try { data = JSON.parse(localStorage.getItem(KEY) || localStorage.getItem(OLD_KEY) || 'null'); } catch (_) { data = null; } }
   if (!data) return false;
   try {
     if (data.pos) clay.setPositions(unb64(data.pos));
@@ -541,6 +611,9 @@ function frame(now) {
   if (state.mode === 'test') {
     lab.update(dt);
     if (lab.active) {
+      key.position.set(lab.c.x + 4, 9, lab.c.z + 6); key.target.position.set(lab.c.x, 0, lab.c.z);
+    }
+    if (lab.active && orbit.follow) {
       orbit.tgtGoal.copy(lab.c); orbit.tgtGoal.y = Math.max(0.8, Math.min(6, orbit.tgtGoal.y));
       orbit.target.lerp(orbit.tgtGoal, 1 - Math.exp(-dt * 3));
     }
@@ -563,7 +636,7 @@ function start(data) {
   recompute(true);
   setXray(false);
   resize(); fitCamera();
-  hint('Drag on the clay to sculpt · drag beside it to turn · pinch to zoom', 5000);
+  hint('Drag on the clay to sculpt · one finger beside it moves the camera · two fingers turn and zoom', 5000);
   requestAnimationFrame(frame);
 }
 const hot = window.claude && window.claude.hot;

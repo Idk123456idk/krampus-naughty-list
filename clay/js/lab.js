@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { sfx } from './audio.js';
 const V3 = THREE.Vector3;
 
-const WALL = 7, G = 14;
+const FLOOR = 60, G = 14; // floor half size; the open lab has no walls
 export const WEAPONS = {
   needle: { name: 'Needle', depth: 1.5, power: 26, damage: 22, radius: 0.012, impulse: 1, len: 1.1, from: 1.6 },
   spear:  { name: 'Spear', depth: 2.6, power: 75, damage: 55, radius: 0.045, impulse: 5, len: 3.2, from: 2.2 },
@@ -60,25 +60,22 @@ export class Lab {
     g.strokeStyle = 'rgba(80,60,48,0.35)'; g.lineWidth = 3; g.strokeRect(0, 0, 256, 256);
     const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(7, 7);
     tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(WALL * 2, WALL * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+    tex.repeat.set(FLOOR, FLOOR);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(FLOOR * 2, FLOOR * 2), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; this.arena.add(floor);
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x4a6b70, roughness: 0.85 });
-    const sideMat = new THREE.MeshStandardMaterial({ color: 0x3e5a5f, roughness: 0.85 });
-    const back = new THREE.Mesh(new THREE.BoxGeometry(WALL * 2, 4.2, 0.3), wallMat); back.position.set(0, 2.1, -WALL - 0.15); back.receiveShadow = true;
-    const l = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.2, WALL * 2), sideMat); l.position.set(-WALL - 0.15, 2.1, 0); l.receiveShadow = true;
-    const r = l.clone(); r.position.x = WALL + 0.15;
-    const front = new THREE.Mesh(new THREE.BoxGeometry(WALL * 2 + 0.6, 0.5, 0.3), sideMat); front.position.set(0, 0.25, WALL + 0.15);
-    this.arena.add(back, l, r, front);
-    // height marks on the back wall
-    const markMat = new THREE.MeshBasicMaterial({ color: 0xe9dccb, transparent: true, opacity: 0.35 });
-    for (let y = 1; y <= 4; y++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.04), markMat); m.position.set(-WALL + 0.6, y, -WALL + 0.01); this.arena.add(m); }
+    // a ring of distance markers so you can tell how far it flew
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x8c7a68, transparent: true, opacity: 0.45 });
+    for (const r of [5, 10, 20, 30]) {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(r - 0.04, r + 0.04, 96), ringMat);
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.003; this.arena.add(ring);
+    }
 
     // spikes
     this.spikeGroup = new THREE.Group(); this.spikeGroup.visible = false; this.arena.add(this.spikeGroup);
     const steel = new THREE.MeshStandardMaterial({ color: 0xb9c2c6, metalness: 0.85, roughness: 0.28 });
     const plateMat = new THREE.MeshStandardMaterial({ color: 0x2a2f33, metalness: 0.5, roughness: 0.6 });
     this.spikes = [];
-    this.SP = { x0: 1.8, z0: -1.8, step: 0.6, nx: 7, nz: 7, h: 0.8, rb: 0.15 };
+    this.SP = { x0: 4, z0: -3, step: 0.6, nx: 11, nz: 11, h: 0.8, rb: 0.15 };
     const cone = new THREE.ConeGeometry(this.SP.rb, this.SP.h, 14); cone.translate(0, this.SP.h / 2, 0);
     const plate = new THREE.Mesh(new THREE.BoxGeometry(this.SP.step * this.SP.nx, 0.04, this.SP.step * this.SP.nz), plateMat);
     plate.position.set(this.SP.x0 + this.SP.step * (this.SP.nx - 1) / 2, 0.02, this.SP.z0 + this.SP.step * (this.SP.nz - 1) / 2); plate.receiveShadow = true;
@@ -87,16 +84,6 @@ export class Lab {
       const m = new THREE.Mesh(cone, steel); m.position.set(this.SP.x0 + i * this.SP.step, 0, this.SP.z0 + k * this.SP.step); m.castShadow = true;
       this.spikeGroup.add(m);
       this.spikes.push({ tip: new V3(m.position.x, this.SP.h, m.position.z), dir: new V3(0, 1, 0), in: false });
-    }
-    this.WS = { x0: -2.7, y0: 0.6, step: 0.6, nx: 10, ny: 6, h: 0.8, rb: 0.15 };
-    const wcone = new THREE.ConeGeometry(this.WS.rb, this.WS.h, 14); wcone.translate(0, this.WS.h / 2, 0); wcone.rotateX(Math.PI / 2);
-    const wplate = new THREE.Mesh(new THREE.BoxGeometry(this.WS.step * this.WS.nx, this.WS.step * this.WS.ny, 0.04), plateMat);
-    wplate.position.set(this.WS.x0 + this.WS.step * (this.WS.nx - 1) / 2, this.WS.y0 + this.WS.step * (this.WS.ny - 1) / 2, -WALL + 0.02);
-    this.spikeGroup.add(wplate);
-    for (let i = 0; i < this.WS.nx; i++) for (let j = 0; j < this.WS.ny; j++) {
-      const m = new THREE.Mesh(wcone, steel); m.position.set(this.WS.x0 + i * this.WS.step, this.WS.y0 + j * this.WS.step, -WALL); m.castShadow = true;
-      this.spikeGroup.add(m);
-      this.spikes.push({ tip: new V3(m.position.x, m.position.y, -WALL + this.WS.h), dir: new V3(0, 0, 1), in: false });
     }
   }
 
@@ -139,7 +126,8 @@ export class Lab {
   start(clay, A, cfg) {
     this.stop();
     this.A = A; this.cfg = cfg;
-    const n = clay.n; this.n = n;
+    // the coarse vertices are simulated; the finer ones ride along between them
+    const n = clay.nCoarse; this.n = n; this.N = clay.n;
     const src = clay.pos;
     const c0 = new V3();
     for (let i = 0; i < n; i++) { c0.x += src[i * 3]; c0.y += src[i * 3 + 1]; c0.z += src[i * 3 + 2]; }
@@ -155,16 +143,27 @@ export class Lab {
     this.q0 = this.qr.slice();
     this.mq = new V3();
     this.x = new Float32Array(n * 3); this.p = new Float32Array(n * 3); this.v = new Float32Array(n * 3);
+    for (let i = n; i < clay.n; i++) minY = Math.min(minY, src[i * 3 + 1] - c0.y);
+    this.parents = clay.parents;
+    this.fineOff = new Float32Array((clay.n - n) * 3);
+    for (let i = n; i < clay.n; i++) {
+      const a = this.parents[(i - n) * 2], b = this.parents[(i - n) * 2 + 1], k = (i - n) * 3;
+      for (let m = 0; m < 3; m++) this.fineOff[k + m] = src[i * 3 + m] - (src[a * 3 + m] + src[b * 3 + m]) / 2;
+    }
+    this.contact = new Float32Array(n);
     const sy = 1.6 - minY;
     for (let i = 0; i < n; i++) { this.x[i * 3] = this.qr[i * 3]; this.x[i * 3 + 1] = this.qr[i * 3 + 1] + sy; this.x[i * 3 + 2] = this.qr[i * 3 + 2]; }
     this.q.set([0, 0, 0, 1]);
     this.c.set(0, sy, 0);
 
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(this.x, 3));
+    this.render = new Float32Array(clay.n * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(this.render, 3));
     geo.setIndex(new THREE.BufferAttribute(clay.idx, 1));
-    geo.computeVertexNormals();
+    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(clay.n * 3), 3));
     this.geo = geo;
+    this.updateRender();
+    this.fastNormals();
     this.mesh = new THREE.Mesh(geo, this.clayMat);
     this.mesh.castShadow = true; this.mesh.renderOrder = 10;
     this.arena.add(this.mesh);
@@ -246,6 +245,40 @@ export class Lab {
     this.view.resetHealth();
   }
 
+  // area-weighted vertex normals, straight on typed arrays (much faster than the generic version)
+  fastNormals() {
+    const p = this.render, f = this.geo.index.array, nr = this.geo.attributes.normal.array;
+    nr.fill(0);
+    for (let t = 0; t < f.length; t += 3) {
+      const a = f[t] * 3, b = f[t + 1] * 3, c = f[t + 2] * 3;
+      const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      nr[a] += nx; nr[a + 1] += ny; nr[a + 2] += nz;
+      nr[b] += nx; nr[b + 1] += ny; nr[b + 2] += nz;
+      nr[c] += nx; nr[c + 1] += ny; nr[c + 2] += nz;
+    }
+    for (let i = 0; i < nr.length; i += 3) {
+      const l = Math.hypot(nr[i], nr[i + 1], nr[i + 2]) || 1;
+      nr[i] /= l; nr[i + 1] /= l; nr[i + 2] /= l;
+    }
+    this.geo.attributes.normal.needsUpdate = true;
+  }
+
+  updateRender() {
+    const r = this.render, x = this.x, n = this.n, N = this.N, P = this.parents, o = this.fineOff;
+    r.set(x);
+    const R = this.rotMat();
+    for (let i = n; i < N; i++) {
+      const a = P[(i - n) * 2] * 3, b = P[(i - n) * 2 + 1] * 3, k = (i - n) * 3;
+      const ox = o[k], oy = o[k + 1], oz = o[k + 2];
+      r[i * 3] = (x[a] + x[b]) / 2 + R[0] * ox + R[1] * oy + R[2] * oz;
+      r[i * 3 + 1] = (x[a + 1] + x[b + 1]) / 2 + R[3] * ox + R[4] * oy + R[5] * oz;
+      r[i * 3 + 2] = (x[a + 2] + x[b + 2]) / 2 + R[6] * ox + R[7] * oy + R[8] * oz;
+    }
+    this.geo.attributes.position.needsUpdate = true;
+  }
+
   // ---------------------------------------------------------------- frame helpers
   rotMat() {
     const [x, y, z, w] = this.q, R = this.R;
@@ -310,8 +343,9 @@ export class Lab {
     this.frameImpact = null;
     this.clock = (this.clock || 0) + dt;
     for (let s = 0; s < subs; s++) this.substep(h);
-    this.geo.attributes.position.needsUpdate = true;
-    this.geo.computeVertexNormals();
+    const ct = this.contact; for (let i = 0; i < this.n; i++) if (ct[i] > 0) ct[i] -= dt;
+    this.updateRender();
+    this.fastNormals();
     this.geo.boundingSphere = null;
     this.updateFrame();
     this.cool -= dt;
@@ -369,7 +403,7 @@ export class Lab {
       const a = st[i];
       p[k] -= ex * a; p[k + 1] -= ey * a; p[k + 2] -= ez * a;
       const el = Math.sqrt(ex * ex + ey * ey + ez * ez), yd = ydBase * ym[i];
-      if (el > yd) {
+      if (el > yd && this.contact[i] > 0) {
         // permanent deformation: the rest shape creeps towards where the clay was pushed
         const f = (1 - yd / el) * creep;
         let lx = (R[0] * ex + R[3] * ey + R[6] * ez) * f, ly = (R[1] * ex + R[4] * ey + R[7] * ez) * f, lz = (R[2] * ex + R[5] * ey + R[8] * ez) * f;
@@ -396,21 +430,16 @@ export class Lab {
     const n = this.n, x = this.x, p = this.p, v = this.v;
     const mu = 0.4;
     let best = 0, sx = 0, sy = 0, sz = 0, sw = 0;
-    const SP = this.SP, WS = this.WS, spikes = this.spikesOn;
+    const SP = this.SP, spikes = this.spikesOn, contact = this.contact;
     for (let i = 0; i < n; i++) {
       const k = i * 3;
       let hit = 0, vn = 0;
       if (p[k + 1] < 0) { vn = -v[k + 1]; p[k + 1] = 0; hit = 1; }
-      else if (p[k + 1] > 40) { p[k + 1] = 40; }
-      if (p[k] < -WALL) { vn = Math.max(vn, -v[k]); p[k] = -WALL; hit = 2; }
-      else if (p[k] > WALL) { vn = Math.max(vn, v[k]); p[k] = WALL; hit = 2; }
-      if (p[k + 2] < -WALL) { vn = Math.max(vn, -v[k + 2]); p[k + 2] = -WALL; hit = 3; }
-      else if (p[k + 2] > WALL) { vn = Math.max(vn, v[k + 2]); p[k + 2] = WALL; hit = 3; }
+      else if (p[k + 1] > 60) { p[k + 1] = 60; }
       if (hit) {
         // friction: keep the tangential motion short
-        if (hit === 1) { p[k] = x[k] + (p[k] - x[k]) * (1 - mu); p[k + 2] = x[k + 2] + (p[k + 2] - x[k + 2]) * (1 - mu); }
-        else if (hit === 2) { p[k + 1] = x[k + 1] + (p[k + 1] - x[k + 1]) * (1 - mu * 0.6); p[k + 2] = x[k + 2] + (p[k + 2] - x[k + 2]) * (1 - mu * 0.6); }
-        else { p[k] = x[k] + (p[k] - x[k]) * (1 - mu * 0.6); p[k + 1] = x[k + 1] + (p[k + 1] - x[k + 1]) * (1 - mu * 0.6); }
+        p[k] = x[k] + (p[k] - x[k]) * (1 - mu); p[k + 2] = x[k + 2] + (p[k + 2] - x[k + 2]) * (1 - mu);
+        if (vn > 2.5) contact[i] = 0.12; // only hard contact may dent the clay for good
         if (detect && vn > 4) {
           if (vn > best) best = vn;
           sx += p[k] * vn; sy += p[k + 1] * vn; sz += p[k + 2] * vn; sw += vn;
@@ -428,20 +457,7 @@ export class Lab {
               const s = dh > 1e-5 ? rc / dh : 1;
               p[k] = ax + (dh > 1e-5 ? dx * s : rc); p[k + 2] = az + dz * s;
               p[k + 1] = x[k + 1] + (p[k + 1] - x[k + 1]) * 0.6;
-            }
-          }
-        }
-        // wall spikes
-        if (p[k + 2] < -WALL + WS.h) {
-          const fi = Math.round((p[k] - WS.x0) / WS.step), fj = Math.round((p[k + 1] - WS.y0) / WS.step);
-          if (fi >= 0 && fi < WS.nx && fj >= 0 && fj < WS.ny) {
-            const ax = WS.x0 + fi * WS.step, ay = WS.y0 + fj * WS.step;
-            const dx = p[k] - ax, dy = p[k + 1] - ay, dh = Math.hypot(dx, dy);
-            const rc = WS.rb * (1 - (p[k + 2] + WALL) / WS.h);
-            if (dh < rc) {
-              const s = dh > 1e-5 ? rc / dh : 1;
-              p[k] = ax + (dh > 1e-5 ? dx * s : rc); p[k + 1] = ay + dy * s;
-              p[k + 2] = x[k + 2] + (p[k + 2] - x[k + 2]) * 0.6;
+              contact[i] = 0.12;
             }
           }
         }
@@ -592,8 +608,8 @@ export class Lab {
   grabMove(target) {
     if (!this.grab) return;
     target.y = Math.max(0.15, target.y);
-    target.x = Math.max(-WALL + 0.3, Math.min(WALL - 0.3, target.x));
-    target.z = Math.max(-WALL + 0.3, Math.min(WALL - 0.3, target.z));
+    target.x = Math.max(-FLOOR + 1, Math.min(FLOOR - 1, target.x));
+    target.z = Math.max(-FLOOR + 1, Math.min(FLOOR - 1, target.z));
     this.grab.target.copy(target);
   }
   grabEnd() {
@@ -619,7 +635,7 @@ export class Lab {
     }
   }
   drop() {
-    const dy = 7.5 - this.c.y, dx = -this.c.x * 0.8, dz = -this.c.z * 0.8;
+    const dy = 8 - this.c.y, dx = 0, dz = 0;
     for (let i = 0; i < this.n; i++) { this.x[i * 3] += dx; this.x[i * 3 + 1] += dy; this.x[i * 3 + 2] += dz; this.v[i * 3] = this.v[i * 3 + 1] = this.v[i * 3 + 2] = 0; }
     this.c.x += dx; this.c.y += dy; this.c.z += dz;
     this.grab = null;
@@ -629,7 +645,12 @@ export class Lab {
     const a = Math.random() * Math.PI * 2;
     const sp = 15 + Math.random() * 8;
     const lin = new V3(Math.cos(a) * sp, 7 + Math.random() * 5, Math.sin(a) * sp);
-    if (this.spikesOn && Math.random() < 0.6) lin.set((3.3 - this.c.x) * 1.6, 9, (0 - this.c.z) * 1.6 - (Math.random() < 0.5 ? 10 : 0));
+    if (this.spikesOn && Math.random() < 0.7) {
+      // aim for the spike bed
+      const SP = this.SP, tx = SP.x0 + SP.step * (SP.nx - 1) / 2, tz = SP.z0 + SP.step * (SP.nz - 1) / 2;
+      const vy = 9, tFly = (vy + Math.sqrt(vy * vy + 2 * G * Math.max(0, this.c.y - 1))) / G;
+      lin.set((tx - this.c.x) / tFly, vy, (tz - this.c.z) / tFly);
+    }
     const ang = new V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(12);
     this.addVelocity(lin.sub(this.comVel()), ang);
     sfx.whoosh();
@@ -889,8 +910,8 @@ export class Lab {
       const k = i * 3;
       v[k + 1] -= G * dt;
       p[k] += v[k] * dt; p[k + 1] += v[k + 1] * dt; p[k + 2] += v[k + 2] * dt;
-      if (p[k + 1] <= 0.01 || Math.abs(p[k]) > WALL || Math.abs(p[k + 2]) > WALL) {
-        if (p[k + 1] <= 0.01 && Math.abs(p[k]) < WALL && Math.abs(p[k + 2]) < WALL && Math.random() < 0.5) this.splat(p[k], p[k + 2], this.ds[i] * (2 + Math.random() * 2));
+      if (p[k + 1] <= 0.01) {
+        if (Math.abs(p[k]) < FLOOR && Math.abs(p[k + 2]) < FLOOR && Math.random() < 0.5) this.splat(p[k], p[k + 2], this.ds[i] * (2 + Math.random() * 2));
         // swap with last
         const last = this.nd - 1;
         p[k] = p[last * 3]; p[k + 1] = p[last * 3 + 1]; p[k + 2] = p[last * 3 + 2];

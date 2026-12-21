@@ -8,6 +8,11 @@ const ORDER = ['Hips', 'Spine', 'Spine1', 'Spine2', 'Neck', 'Head', 'LeftShoulde
 const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
 const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _v = new THREE.Vector3(), _v2 = new THREE.Vector3();
 const _qi = new THREE.Quaternion();
+const _v3 = new THREE.Vector3(), _m = new THREE.Matrix4();
+const PALM = 0.04;   // grip point past the wrist joint, as a fraction of the actor's height
+// when each attack lands (as in house.js startSwing) and how far the wrist straightens for it
+const HIT = { stab: 0.45, thrust: 0.5, heavy: 0.66, sweep: 0.56, slash: 0.42, saw: 0.38, gun: 0.3, overhead: 0.58 };
+const SNAP = { overhead: 0.3, heavy: 0.25, sweep: 0.2, slash: 0.3, saw: 0.45 };
 const BLOODY = new THREE.Color(0.32, 0.015, 0.02);
 
 function rot(x = 0, y = 0, z = 0) {
@@ -364,12 +369,39 @@ export class Actor {
     const ldir = dir.applyQuaternion(rq);
     // weapon axis = forearm direction tilted forward 80deg around body right axis (stab/gun: straight)
     const def = this.weapon.def;
-    const tilt = def.gun ? 0 : def.anim === 'thrust' ? 0.15 : def.kind === 'stab' ? 0.35 : def.anim === 'saw' ? 1.0 : 1.4;
+    let tilt = def.gun ? 0 : def.anim === 'thrust' ? 0.15 : def.kind === 'stab' ? 0.35 : def.anim === 'saw' ? 1.0 : 1.4;
+    // the wrist snaps through the blow: around the hit the weapon swings out in line with the arm, head / blade
+    // leading, instead of staying cocked at 80 degrees (which pointed it at the ceiling at the moment of impact)
+    if (state === 'attack' && !def.gun && def.kind !== 'stab' && def.anim !== 'thrust') {
+      const hk = HIT[def.anim] ?? 0.58, k = opts.k || 0;
+      const f = k < hk - 0.22 ? 0 : k < hk ? (k - hk + 0.22) / 0.22 : k < hk + 0.12 ? 1 : Math.max(0, 1 - (k - hk - 0.12) / 0.25);
+      tilt = THREE.MathUtils.lerp(tilt, SNAP[def.anim] ?? 0.35, f * f * (3 - 2 * f));
+    }
     const right = new THREE.Vector3(-1, 0, 0).applyQuaternion(this.body.quaternion);
     const axis = ldir.clone().applyAxisAngle(right, tilt).normalize();
     if (def.gun) axis.copy(ldir);
-    this.weapon.obj.position.copy(lp);
-    this.weapon.obj.quaternion.setFromUnitVectors(Y, axis);
+    // held in the palm, a little past the wrist joint
+    this.weapon.obj.position.copy(lp).addScaledVector(ldir, this.height * PALM);
+    // Twist: which way the head / blade faces. Every weapon model has its head in its local Y-Z plane, striking side
+    // +Z (def.edge -1: -Z; def.face 'x': the flat of a shovel, +X). That side leads the swing: down and forward for
+    // overhead blows and stabs, sideways for sweeps, both for a diagonal slash. Guns keep their grip pointing down.
+    const up = _v3.set(0, 1, 0).applyQuaternion(this.body.quaternion);
+    let want;
+    if (def.gun) want = up.clone().negate();
+    else if (state === 'attack' && def.anim === 'sweep') want = up.clone().cross(axis);
+    else if (state === 'attack' && def.anim === 'slash') want = axis.clone().cross(right).add(up.clone().cross(axis));
+    else want = axis.clone().cross(right);
+    want.addScaledVector(axis, -want.dot(axis));
+    if (want.lengthSq() < 1e-6) want.copy(right).cross(axis);
+    want.normalize();
+    // turn smoothly from one facing to the next (start of a sweep, back to idle), not in a single frame
+    const w = this.weapon, now = performance.now(), dt = Math.min(0.1, (now - (w.t || now)) / 1000); w.t = now;
+    if (!w.strike || dt === 0) w.strike = want.clone(); else w.strike.lerp(want, 1 - Math.exp(-dt * 18));
+    const s = w.strike.clone().addScaledVector(axis, -w.strike.dot(axis)).normalize();
+    const yl = axis, xl = new THREE.Vector3(), zl = new THREE.Vector3();
+    if (def.gun || def.face === 'x') { xl.copy(s); zl.crossVectors(xl, yl); }
+    else { zl.copy(s).multiplyScalar(def.edge || 1); xl.crossVectors(yl, zl); }
+    this.weapon.obj.quaternion.setFromRotationMatrix(_m.makeBasis(xl, yl, zl));
   }
   weaponTip(out = new THREE.Vector3()) {
     if (!this.weapon) return this.boneWorld('RightHand', out);

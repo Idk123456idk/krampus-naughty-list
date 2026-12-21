@@ -99,8 +99,12 @@ export function investigate(job, { busted = false, downed = false } = {}) {
   } else if (hidden) rows.push([`Packed in the sack (${hidden}) - never found`, 0]);
   if (runDown) rows.push([`Run down by the van (${runDown}) - nobody saw the driver`, 0]);
   if (job?.anonCalls) rows.push([`Hit-and-run calls (${job.anonCalls}) - no description`, 0]);
-  // a night the police learn nothing new cools things down a little
-  if (heat === 0 && before > 0) { const cool = Math.min(before, Math.max(3, Math.round(before * 0.15))); add('A quiet night - the trail goes cold', -cool); }
+  // Heat only cools after a clean job: a name crossed off tonight and nothing at all for the police to go on.
+  // Driving out and straight back (or a night of doing nothing) changes nothing.
+  if (heat === 0 && before > 0 && !seized && (job?.crossed || []).length) {
+    const cool = Math.min(before, Math.max(3, Math.round(before * 0.15)));
+    add('A clean job - the trail goes cold', -cool);
+  }
   d.heat = Math.max(0, before + heat);
   d.bodiesFound = (d.bodiesFound || 0) + found.length;
   if (busted) d.arrests = (d.arrests || 0) + 1;

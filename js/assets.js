@@ -43,6 +43,8 @@ export function crunchTexture(t) {
 
 export function convertMaterial(m, meshName = '') {
   if (m.userData.converted) return m;
+  // a few exports (the sawed-off) are alpha-masked by a flat alpha of 0 with no texture: every pixel would be cut away
+  if (m.alphaTest > 0 && !m.map && m.opacity <= m.alphaTest) { m.opacity = 1; m.alphaTest = 0; m.transparent = false; }
   const snow = SNOWY.test(m.name) || SNOWY.test(meshName) || (m.map && SNOWY.test(m.map.name || ''));
   const n = new THREE.MeshLambertMaterial({
     name: m.name,

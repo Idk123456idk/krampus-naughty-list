@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Clayborn</title>
+<meta name="claude:search" content="Clayborn is a mobile 3D sculpting game: shape a big ball of clay into a new creature with your finger while its skeleton and organs rearrange themselves inside to fit the body. Choose which organs and bones it has, then drop, throw, smash and stab it in a test lab to see how durable it is. Clay modelling sandbox, creature creator and ragdoll toy.">
+<meta name="theme-color" content="#1a1310">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="clay.css">
+<script type="importmap">{ "imports": { "three": "../lib/three.module.js" } }</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<header id="top">
+  <div class="brand">Clayborn</div>
+  <nav id="tabs" aria-label="Mode">
+    <button type="button" data-mode="sculpt" class="on">Sculpt</button>
+    <button type="button" data-mode="anatomy">Anatomy</button>
+    <button type="button" data-mode="test">Test lab</button>
+  </nav>
+  <div class="tr">
+    <button type="button" id="xray" class="ic" aria-label="X-ray view" title="X-ray view">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3.2"/></svg>
+    </button>
+    <button type="button" id="snd" class="ic" aria-label="Sound" title="Sound">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+    </button>
+  </div>
+</header>
+
+<div id="info"></div>
+<div id="hint"></div>
+<div id="pops"></div>
+
+<section id="vitals" hidden>
+  <div class="vhead"><span id="vstate">Alive</span><span id="vbpm"></span><button type="button" id="vmore" aria-expanded="false">All</button></div>
+  <div id="vbars"></div>
+  <div id="vstats"></div>
+</section>
+
+<div id="death" hidden></div>
+
+<footer id="dock">
+  <div class="panel" id="p-sculpt">
+    <div class="row tools" id="sculptTools">
+      <button type="button" data-tool="grab" class="on">Pull</button>
+      <button type="button" data-tool="add">Add</button>
+      <button type="button" data-tool="carve">Carve</button>
+      <button type="button" data-tool="smooth">Smooth</button>
+      <button type="button" data-tool="turn">Turn</button>
+    </div>
+    <div class="row sliders">
+      <label>Size <input type="range" id="size" min="0.12" max="0.9" step="0.01" value="0.42"></label>
+      <label>Force <input type="range" id="force" min="0.1" max="1" step="0.01" value="0.5"></label>
+    </div>
+    <div class="row acts">
+      <button type="button" id="mirror" class="tg on">Mirror</button>
+      <button type="button" id="undo">Undo</button>
+      <button type="button" id="shapes">Shapes</button>
+      <button type="button" id="newClay">New ball</button>
+    </div>
+  </div>
+
+  <div class="panel" id="p-anatomy" hidden>
+    <div class="sub">Organs</div>
+    <div class="chips" id="organChips"></div>
+    <div class="sub">Bones</div>
+    <div class="chips" id="boneChips"></div>
+  </div>
+
+  <div class="panel" id="p-test" hidden>
+    <div class="row tools" id="testTools">
+      <button type="button" data-tool="grab" class="on">Throw</button>
+      <button type="button" data-tool="needle">Needle</button>
+      <button type="button" data-tool="spear">Spear</button>
+      <button type="button" data-tool="arrow">Arrow</button>
+      <button type="button" data-tool="hammer">Hammer</button>
+    </div>
+    <div class="row acts">
+      <button type="button" id="drop">Drop</button>
+      <button type="button" id="launch">Launch</button>
+      <button type="button" id="spikes" class="tg">Spikes</button>
+      <button type="button" id="slowmo" class="tg">Slow-mo</button>
+      <button type="button" id="reset">Revive</button>
+    </div>
+    <div class="row sliders">
+      <label>Clay firmness <input type="range" id="firm" min="0" max="1" step="0.01" value="0.55"></label>
+    </div>
+  </div>
+</footer>
+
+<div id="sheet" hidden>
+  <div class="sheet-in">
+    <div class="sub">Start from a shape</div>
+    <div class="shapes" id="shapeList"></div>
+    <button type="button" id="sheetClose">Close</button>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
